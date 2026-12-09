@@ -73,7 +73,7 @@ MusicBuddy（腾讯音乐人的 AI 音乐创作平台）的 magpie provider 插�
 
 ## 测试
 
-`node scripts/check.mjs`；`node --test "tests/**/*.test.mjs"`（目录形式 `node --test tests/` 在 Node v24.22.3 报 `MODULE_NOT_FOUND`）。全部测试替换 `globalThis.fetch`，不发真实请求；用例与通过计数见 `CHANGELOG.md`。
+`node scripts/check.mjs`；`node --test "tests/**/*.test.mjs"`（目录形式 `node --test tests/` 在 Node v24.22.3 报 `MODULE_NOT_FOUND`）。全部测试替换 `globalThis.fetch`，不发真实请求；用例与通过计数见 `CHANGELOG.md`。性能基线（Node v24.22.3，脚本放 %TEMP% 不提交）：9108 字节 SSE 中位 0.65 ms；2 MB 单帧按 1 KB 切片 2.02 ms（0.3.4 为 454.44 ms）；模型目录 60 秒内 10 次拉列表只 1 次上游 GET；音频按流转发，首字节约 0.63 ms（0.3.4 为 4.04 ms）。
 
 ## 许可
 

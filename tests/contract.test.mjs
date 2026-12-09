@@ -33,7 +33,7 @@ test("清单字段齐全", () => {
   assert.ok(manifest.magpie.icon.startsWith("data:image/"))
   assert.ok(manifest.magpie.icon.length <= 1_048_576)
   assert.equal(manifest.type, "module")
-  assert.equal(manifest.version, "0.3.4")
+  assert.equal(manifest.version, "0.3.5")
   assert.equal(manifest.magpie.name, "MusicBuddy")
   assert.equal(provider.name, "MusicBuddy")
   assert.deepEqual(provider.subscription.plans, ["免费版"])

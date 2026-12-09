@@ -445,3 +445,73 @@ test("任务判定：完成需 song_url，删除占位曲不算失败", () => {
   const failed = { task_status: "SUCCESS", songs: [{ song_id: "s", song_status: "FAILED" }] }
   assert.equal(generationOutcome(failed).kind, "failed")
 })
+
+const STREAM_BYTES = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 1, 2, 3, 4, 5, 6, 7, 8])
+
+function routeAudioCase(handler) {
+  return installFetch(async (url, init = {}) => {
+    const target = String(url)
+    if (target.endsWith("/sessions/create")) return jsonResponse({ ok: true, session: { id: "thread-1" } })
+    if (target.endsWith("/api/agui/chat")) {
+      const body = JSON.parse(String(init.body))
+      return body.messages.some((message) => message.role === "tool") ? cardStateRun() : quoteRun()
+    }
+    if (target.endsWith("/api/agui/generation-status")) return jsonResponse(completedTask())
+    return handler(target, init)
+  })
+}
+
+test("音频按流转发：宿主先拿到头，上游剩余体稍后到达", async () => {
+  let releaseRest
+  const restGate = new Promise((resolve) => {
+    releaseRest = resolve
+  })
+  const source = new ReadableStream({
+    async start(controller) {
+      controller.enqueue(STREAM_BYTES.slice(0, 14))
+      await restGate
+      controller.enqueue(STREAM_BYTES.slice(14))
+      controller.close()
+    },
+  })
+  restoreFetch = routeAudioCase(async (target) => {
+    if (target.startsWith("https://cdn.example/song.mp3")) return new Response(source, { status: 200 })
+    throw new Error(`unexpected request ${target}`)
+  })
+  const response = await speech()
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get("content-type"), "audio/mpeg")
+
+  const reader = response.body.getReader()
+  const head = await reader.read()
+  assert.equal(head.value.byteLength, 14)
+  releaseRest()
+  const rest = []
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    rest.push(...value)
+  }
+  assert.deepEqual([...head.value, ...rest], [...STREAM_BYTES])
+})
+
+test("音频流式转发：宿主取消时不读上游剩余", async () => {
+  let upstreamCancelled = false
+  const source = new ReadableStream({
+    start(controller) {
+      controller.enqueue(STREAM_BYTES.slice(0, 14))
+    },
+    cancel() {
+      upstreamCancelled = true
+    },
+  })
+  restoreFetch = routeAudioCase(async (target) => {
+    if (target.startsWith("https://cdn.example/song.mp3")) return new Response(source, { status: 200 })
+    throw new Error(`unexpected request ${target}`)
+  })
+  const response = await speech()
+  assert.equal(response.status, 200)
+  await response.body.cancel()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(upstreamCancelled, true)
+})

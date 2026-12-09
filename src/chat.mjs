@@ -45,8 +45,11 @@ export function runErrorMessage(payload) {
 }
 
 export function createAguiEventReader({ onEvent = () => {}, onMalformed = () => {}, shouldStop = () => false } = {}) {
-  let buffer = ""
+  let pending = []
+  let pendingEndsWithNewline = false
+  let carriedCarriageReturn = false
   const emitFrame = (frame) => {
+    if (!frame) return
     const dataLines = frame
       .split("\n")
       .filter((line) => line.startsWith("data:"))
@@ -58,17 +61,36 @@ export function createAguiEventReader({ onEvent = () => {}, onMalformed = () => 
     if (!payload) onMalformed()
     else onEvent(payload)
   }
+  const normalizeChunk = (chunk) => {
+    let text = String(chunk ?? "")
+    if (carriedCarriageReturn) text = `\r${text}`
+    carriedCarriageReturn = text.endsWith("\r")
+    if (carriedCarriageReturn) text = text.slice(0, -1)
+    return text.replace(/\r\n/g, "\n")
+  }
+  const flushFrames = (text) => {
+    const segments = text.split(FRAME_SEPARATOR)
+    const tail = segments.pop() ?? ""
+    for (const frame of segments) {
+      emitFrame(frame)
+      if (shouldStop()) return
+    }
+    pending = tail ? [tail] : []
+    pendingEndsWithNewline = tail.endsWith("\n")
+  }
   return {
     push(chunk) {
-      buffer = `${buffer}${String(chunk ?? "")}`.replace(/\r\n/g, "\n")
-      let cut = buffer.indexOf(FRAME_SEPARATOR)
-      while (cut >= 0) {
-        const frame = buffer.slice(0, cut)
-        buffer = buffer.slice(cut + FRAME_SEPARATOR.length)
-        emitFrame(frame)
-        if (shouldStop()) return
-        cut = buffer.indexOf(FRAME_SEPARATOR)
+      const text = normalizeChunk(chunk)
+      if (!text) return
+      const separatorAtBoundary = pendingEndsWithNewline && text.startsWith("\n")
+      if (!separatorAtBoundary && !text.includes(FRAME_SEPARATOR)) {
+        pending.push(text)
+        pendingEndsWithNewline = text.endsWith("\n")
+        return
       }
+      const combined = pending.join("") + text
+      pending = []
+      flushFrames(combined)
     },
   }
 }

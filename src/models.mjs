@@ -12,6 +12,8 @@ const LYRICS_ONLY_SUFFIX = "（作词）"
 const MUSIC_PRICE_TAG = "300 积分/首"
 const AUDIO_ONLY_CHAT_TEXT = "该模型只输出音频，请通过 /v1/audio/speech 调用"
 const UNAVAILABLE = "unavailable"
+const CATALOG_TTL_MS = 60_000
+const CATALOG_CACHE = new Map()
 const TAG_MAX_LENGTH = 16
 const FALLBACK_MARK = Symbol.for("magpie.fellBack")
 const FALLBACK_REASON_MARK = Symbol.for("magpie.fellBackWhy")
@@ -158,11 +160,18 @@ async function fetchCatalog({ token, signal, fetchImpl = fetch } = {}) {
   return catalogFromModels(payload?.models)
 }
 
+export function clearCatalogCache() {
+  CATALOG_CACHE.clear()
+}
+
 export async function catalogFor({ token, signal, fetchImpl = fetch } = {}) {
   if (!token) throw upstreamError(401, ERROR_TEXT.signInMissing, { signIn: "expired" })
+  const cached = CATALOG_CACHE.get(token)
+  if (cached && Date.now() - cached.readAt < CATALOG_TTL_MS) return cached.catalog
   try {
     const catalog = await fetchCatalog({ token, signal, fetchImpl })
     if (!Object.keys(catalog).length) throw upstreamError(502, ERROR_TEXT.catalogEmpty, { code: "catalog_empty" })
+    CATALOG_CACHE.set(token, { readAt: Date.now(), catalog })
     return catalog
   } catch (error) {
     if (Number(error?.status) === 401) throw error

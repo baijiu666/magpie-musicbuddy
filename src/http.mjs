@@ -164,14 +164,10 @@ export async function requestStream(path, { token = "", body, signal, fetchImpl 
   }, fetchImpl)
 }
 
-export async function requestBytes(url, { headers, signal, fetchImpl = fetch } = {}) {
+export async function requestBinaryStream(url, { headers, signal, fetchImpl = fetch } = {}) {
   const response = await callFetch(url, { method: "GET", headers, signal }, fetchImpl)
-  if (!response.ok) {
-    const payload = parseJsonText(await response.text())
-    if (payload) throw failureFromPayload(payload, response.status)
-    throw upstreamError(response.status, ERROR_TEXT.upstreamFailed, { code: "invalid_body" })
-  }
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  if (!bytes.byteLength) throw upstreamError(502, ERROR_TEXT.audioEmpty, { code: "audio_empty" })
-  return bytes
+  if (response.ok) return response
+  const payload = parseJsonText(await response.text())
+  if (payload) throw failureFromPayload(payload, response.status)
+  throw upstreamError(response.status, ERROR_TEXT.upstreamFailed, { code: "invalid_body" })
 }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { MusicBuddyPlugin } from "../index.mjs"
 import { handleChatCompletion } from "../src/chat.mjs"
 import { PROVIDER_NAME } from "../src/manifest.mjs"
-import { catalogFor, catalogFromModels, markFellBack, staticCatalog } from "../src/models.mjs"
+import { catalogFor, catalogFromModels, clearCatalogCache, markFellBack, staticCatalog } from "../src/models.mjs"
 import { installFetch, jsonResponse, MODELS_CAPTURE } from "./support.mjs"
 
 const FELLBACK_MARK = Symbol.for("magpie.fellBack")
@@ -14,6 +14,7 @@ let restoreFetch = () => {}
 afterEach(() => {
   restoreFetch()
   restoreFetch = () => {}
+  clearCatalogCache()
 })
 
 const AUDIO_MODEL_IDS = ["tme-standard", "mureka_9.5", "mureka_8"]
@@ -142,4 +143,53 @@ test("provider.models 远程失败时返回带标记的 10 条静态表", async 
   assert.equal(Object.keys(catalog).length, 10)
   assert.equal(catalog[FELLBACK_MARK], true)
   assert.match(String(catalog[FELLBACK_REASON_MARK]), /目录服务异常/)
+})
+
+test("模型目录缓存：60 秒内两次调用只请求一次", async () => {
+  let calls = 0
+  restoreFetch = installFetch(async () => {
+    calls += 1
+    return jsonResponse(MODELS_CAPTURE)
+  })
+  const first = await catalogFor({ token: "cache-token" })
+  const second = await catalogFor({ token: "cache-token" })
+  assert.equal(calls, 1)
+  assert.equal(Object.keys(second).length, Object.keys(first).length)
+})
+
+test("模型目录缓存：不同 token 各请求一次", async () => {
+  let calls = 0
+  restoreFetch = installFetch(async () => {
+    calls += 1
+    return jsonResponse(MODELS_CAPTURE)
+  })
+  await catalogFor({ token: "cache-token-a" })
+  await catalogFor({ token: "cache-token-b" })
+  assert.equal(calls, 2)
+})
+
+test("模型目录缓存：拉取失败不缓存，下次仍发请求", async () => {
+  let calls = 0
+  restoreFetch = installFetch(async () => {
+    calls += 1
+    return jsonResponse({ code: "999999", message: "目录服务异常" }, 500)
+  })
+  const first = await catalogFor({ token: "cache-token-failed" })
+  const second = await catalogFor({ token: "cache-token-failed" })
+  assert.equal(first[FELLBACK_MARK], true)
+  assert.equal(second[FELLBACK_MARK], true)
+  assert.equal(calls, 2)
+})
+
+test("provider.models 命中缓存不再打上游", async () => {
+  let calls = 0
+  restoreFetch = installFetch(async () => {
+    calls += 1
+    return jsonResponse(MODELS_CAPTURE)
+  })
+  const plugin = await MusicBuddyPlugin()
+  const auth = async () => ({ access: JSON.stringify({ token: "models-cache-token" }) })
+  await plugin.provider.models({}, { auth: await auth() })
+  await plugin.provider.models({}, { auth: await auth() })
+  assert.equal(calls, 1)
 })

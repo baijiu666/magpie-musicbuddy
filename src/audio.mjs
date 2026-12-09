@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { abortError, CHUNK_CHANNEL, CONTENT_CHANNEL, createAguiEventReader, createSession, openRun, pumpEventStream, runErrorMessage, TEXT_CHUNK_EVENT, TEXT_EVENT } from "./chat.mjs"
-import { buildUrl, ENDPOINTS, ERROR_TEXT, requestBytes, requestHeaders, requestJson, responseForError, sanitizeText, upstreamError } from "./http.mjs"
+import { buildUrl, ENDPOINTS, ERROR_TEXT, requestBinaryStream, requestHeaders, requestJson, responseForError, sanitizeText, upstreamError } from "./http.mjs"
 import { isAudioOnlyModel } from "./models.mjs"
 
 const GENERATE_TOOL = "generate_song"
@@ -19,6 +19,7 @@ const DEFAULT_STYLE = "轻快"
 const STYLE_KEYWORDS = ["钢琴", "吉他", "小提琴", "电子", "古风", "民谣", "摇滚", "爵士", "说唱", "舒缓", "治愈", "空灵", "轻快"]
 const SECOND_FOLLOW_UP_TEXT = "请直接调用 generate_song，把方案和费用确认卡给我"
 const REPLY_SUMMARY_LIMIT = 120
+const AUDIO_HEAD_PROBE_BYTES = 12
 
 function textOf(value) {
   return typeof value === "string" ? value.trim() : ""
@@ -258,31 +259,88 @@ async function awaitGeneratedSong({ token, threadId, modelId, taskId, signal, fe
   }
 }
 
-async function fetchAudioBytes(url, { headers, signal, fetchImpl }) {
+async function openAudioBody(url, { headers, signal, fetchImpl }) {
   try {
-    return await requestBytes(url, { headers, signal, fetchImpl })
+    return await requestBinaryStream(url, { headers, signal, fetchImpl })
   } catch (error) {
-    if (signal?.aborted || error?.name === "AbortError") throw abortError()
+    if (signal?.aborted || error?.name === "AbortError" || error?.status === 499) throw abortError()
     return null
   }
 }
 
-async function downloadSongAudio({ token, song, signal, fetchImpl }) {
+async function openSongAudio({ token, song, signal, fetchImpl }) {
   const directUrl = textOf(song?.song_url).replace(/^http(?=:)/, "https")
   if (directUrl) {
-    const bytes = await fetchAudioBytes(directUrl, { headers: { accept: "*/*" }, signal, fetchImpl })
-    if (bytes) return bytes
+    const response = await openAudioBody(directUrl, { headers: { accept: "*/*" }, signal, fetchImpl })
+    if (response) return response
   }
   const songId = textOf(song?.song_id)
   if (songId) {
-    const bytes = await fetchAudioBytes(buildUrl(ENDPOINTS.audioContent, { songId }), {
+    const response = await openAudioBody(buildUrl(ENDPOINTS.audioContent, { songId }), {
       headers: requestHeaders(token, "*/*"),
       signal,
       fetchImpl,
     })
-    if (bytes) return bytes
+    if (response) return response
   }
   throw upstreamError(502, ERROR_TEXT.audioMissing, { code: "audio_missing" })
+}
+
+function concatBytes(chunks, totalLength) {
+  if (chunks.length === 1) return chunks[0]
+  const merged = new Uint8Array(totalLength)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return merged
+}
+
+async function pumpBody(reader, controller) {
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) {
+        controller.close()
+        return
+      }
+      if (value?.byteLength) controller.enqueue(value)
+    }
+  } catch (error) {
+    try {
+      controller.error(error)
+    } catch {}
+  }
+}
+
+async function peekAudioStream(response) {
+  const reader = response.body.getReader()
+  const head = []
+  let headLength = 0
+  let finished = false
+  while (headLength < AUDIO_HEAD_PROBE_BYTES) {
+    const { value, done } = await reader.read()
+    if (done) {
+      finished = true
+      break
+    }
+    head.push(value)
+    headLength += value.byteLength
+  }
+  if (headLength === 0) throw upstreamError(502, ERROR_TEXT.audioEmpty, { code: "audio_empty" })
+  const headBytes = concatBytes(head, headLength)
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(headBytes)
+      if (finished) controller.close()
+      else void pumpBody(reader, controller)
+    },
+    cancel(reason) {
+      void reader.cancel(reason)
+    },
+  })
+  return { mime: audioMime(headBytes), stream }
 }
 
 export async function handleAudioSpeech({ token, body, signal, fetchImpl = fetch, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS } = {}) {
@@ -298,8 +356,9 @@ export async function handleAudioSpeech({ token, body, signal, fetchImpl = fetch
     const confirmation = await requestSongConfirmation({ token, threadId, modelId, input, signal, fetchImpl })
     const taskId = await submitSongGeneration({ token, threadId, modelId, confirmation, signal, fetchImpl })
     const song = await awaitGeneratedSong({ token, threadId, modelId, taskId, signal, fetchImpl, pollIntervalMs })
-    const bytes = await downloadSongAudio({ token, song, signal, fetchImpl })
-    return new Response(bytes, { status: 200, headers: { "content-type": audioMime(bytes) || DEFAULT_AUDIO_MIME } })
+    const upstreamAudio = await openSongAudio({ token, song, signal, fetchImpl })
+    const { mime, stream } = await peekAudioStream(upstreamAudio)
+    return new Response(stream, { status: 200, headers: { "content-type": mime || DEFAULT_AUDIO_MIME } })
   } catch (error) {
     return responseForError(error)
   }

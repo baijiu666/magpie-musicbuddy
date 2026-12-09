@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test"
 import assert from "node:assert/strict"
-import { handleChatCompletion } from "../src/chat.mjs"
+import { createAguiEventReader, handleChatCompletion } from "../src/chat.mjs"
 import {
   ANSWER_HEAD,
   CAPTURE_TEXT,
@@ -349,4 +349,45 @@ test("REASONING_MESSAGE_CHUNK 也进思考通道", async () => {
   const text = await response.text()
   assert.deepEqual(parseReasoningDeltas(text), ["想"])
   assert.equal(streamedContentFrames(text).content, "")
+})
+
+function readEvents(chunks) {
+  const events = []
+  const reader = createAguiEventReader({ onEvent: (event) => events.push(event) })
+  for (const chunk of chunks) reader.push(chunk)
+  return events
+}
+
+test("SSE 1 字节切片 100 次与整块解析结果一致", () => {
+  const whole = readEvents([CAPTURE_TEXT])
+  const perByte = CAPTURE_TEXT.match(/[\s\S]/g)
+  for (let round = 0; round < 100; round += 1) {
+    assert.deepEqual(readEvents(perByte), whole, `第 ${round + 1} 轮`)
+  }
+  assert.ok(whole.length > 0)
+})
+
+test("SSE 解析耗时随块数近似线性：2 MB 单帧 1 KB 切片不比 4 KB 慢 8 倍", () => {
+  const head = 'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"'
+  const payload = "a".repeat(2 * 1024 * 1024)
+  const text = `${head}${payload}"}\n\n`
+  const slices = (size) => {
+    const chunks = []
+    for (let offset = 0; offset < text.length; offset += size) chunks.push(text.slice(offset, offset + size))
+    return chunks
+  }
+  const measure = (chunks) => {
+    const started = performance.now()
+    readEvents(chunks)
+    return performance.now() - started
+  }
+  const small = slices(1024)
+  const large = slices(4096)
+  measure(small)
+  measure(large)
+  const smallMs = Math.min(...[0, 1, 2].map(() => measure(small)))
+  const largeMs = Math.min(...[0, 1, 2].map(() => measure(large)))
+  assert.equal(readEvents(small).length, 1)
+  assert.ok(smallMs < 150, `2 MB 单帧 1 KB 切片耗时 ${smallMs.toFixed(2)} ms`)
+  assert.ok(smallMs <= largeMs * 8 + 5, `1 KB ${smallMs.toFixed(2)} ms vs 4 KB ${largeMs.toFixed(2)} ms`)
 })

@@ -34,8 +34,8 @@
 | 单发端到端 | 均值 6.89s（6.40 / 6.90 / 7.32s，3 次） | 上游推理 + 网络，不可压缩 |
 | 8 并发端到端 | 均值 7.85–8.24s，尾延迟 12.62s 一次；24 次里 1 次 `090037`，7.13s 后失败 | 相对单发 +14%～+20%，未翻倍；无 429 / 5xx / `RUN_ERROR`；插件同请求重试一次（`src/chat.mjs` 的 `openRunWithSession`）；上限取 8，`package.json` 两处一致 |
 | 长输出 | 28,892 字符 154.1s，10 点 | 17,000 个 `TEXT_MESSAGE_CONTENT` 增量，约 2.1MB SSE |
-| 本地开销 | 9108 字节 SSE 整条解析：中位数 0.65 ms、P95 1.28 ms（3 次重复 0.57–0.65 / 1.10–1.28） | 1 次建会话 + 1 次 chat；模型目录只在宿主拉列表时请求一次；不设本地超时，只跟随宿主取消信号（`handleChatCompletion`）。基准：临时 Node 脚本 200 轮，按 1–37 字节随机切块推满 470 块（Node v24.22.3），脚本不提交 |
-## 无效请求审计（一次对话 2 个调用；额度卡片 4 个并行 GET，其中 `/api/referral/overview` 按 token 缓存 60 秒；模型目录只在拉列表时 1 次；前缀均为 `https://www.musicbuddy.cn/openapi/musicbuddy`）
+| 本地开销 | 9108 字节 SSE 整条解析：中位数 0.65 ms、P95 1.28 ms（3 次重复 0.57–0.65 / 1.10–1.28）；0.3.5 起 2 MB 单帧按 1 KB 切片 2.02 ms（改造前 454.44 ms），2 MB 多帧按 1 字节切片 139.32 ms（改造前 332.62 ms） | 1 次建会话 + 1 次 chat；模型目录按 token 缓存 60 秒（`src/models.mjs` 的 `catalogFor`），命中不再打上游；不设本地超时，只跟随宿主取消信号（`handleChatCompletion`）。基准脚本放 %TEMP%，不提交（Node v24.22.3） |
+## 无效请求审计（一次对话 2 个调用；额度卡片 4 个并行 GET，其中 `/api/referral/overview` 按 token 缓存 60 秒；模型目录按 token 缓存 60 秒，60 秒内 10 次拉列表只 1 次上游 GET；音频按流转发，不整块读入；前缀均为 `https://www.musicbuddy.cn/openapi/musicbuddy`）
 
 | 调用 | 用途 | 是否被使用 | 处置 |
 |---|---|---|---|
