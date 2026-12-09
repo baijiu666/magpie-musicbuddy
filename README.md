@@ -52,7 +52,7 @@ MusicBuddy（腾讯音乐人的 AI 音乐创作平台）的 magpie provider 插�
 
 ## 额度
 
-`GET /api/points/current` 返回 `{availablePoints, frozenPoints, totalPoints, productId}`。`totalPoints` 恒等于 `availablePoints + frozenPoints`，是「总量 = 剩余」，不是配额上限（`9911/9911`，`captures/16`；消耗前 `10000/10000`，`protocol.md` §5.3）。拿它当 `limit` 画进度条会让使用率恒为 0%，所以卡片只给余额：主窗口 `{ name: "", balance: availablePoints, display: String(availablePoints) }`，`display` 只写数字、`name` 留空，宿主自己格式化（`magpie quota` 显示 `10,996 left`，不再出现「积分 剩余 10,996」）。`frozenPoints > 0` 时加 `{ name: "冻结", display: String(frozenPoints) }`：冻结 = 已预扣未结算的积分（成曲提交时冻结 300，任务完成后结算）。`totalExpiringPoints > 0` 时加 `aside`「即将过期」窗口。账号卡片另显示邀请进度 `{ name: "邀请", display: "<invitedCount> / <campaign.inviteLimit>", aside: true }`（例 `1 / 10`），数据来自 `GET /api/referral/overview?campaignKey=`，与余额请求并行、按 token 缓存 60 秒；取不到、活动关闭或字段缺失时不加这一行，也不影响余额窗口。
+`GET /api/points/current` 返回 `{availablePoints, frozenPoints, totalPoints, productId}`。`totalPoints` 恒等于 `availablePoints + frozenPoints`，是「总量 = 剩余」，不是配额上限（`9911/9911`，`captures/16`；消耗前 `10000/10000`，`protocol.md` §5.3）。拿它当 `limit` 画进度条会让使用率恒为 0%，所以卡片只给余额，用文字窗口：主窗口 `{ name: "积分", display: "10,996" }`（千分位由插件补），`frozenPoints > 0` 时加 `{ name: "冻结", display: "300" }`。不给 `balance`：宿主对带 `balance` 的窗口加「剩余」前缀（实测显示「剩余 10,996」），文字窗口原样输出（实测「积分 10,996」）。冻结 = 已预扣未结算的积分（成曲提交时冻结 300，任务完成后结算）。`totalExpiringPoints > 0` 时加 `aside`「即将过期」文字窗口。账号卡片另显示邀请进度 `{ name: "邀请", display: "<invitedCount> / <campaign.inviteLimit>", aside: true }`（例 `1 / 10`），数据来自 `GET /api/referral/overview?campaignKey=`，与余额请求并行、按 token 缓存 60 秒；取不到、活动关闭或字段缺失时不加这一行，也不影响余额窗口。
 
 ## 已知限制
 

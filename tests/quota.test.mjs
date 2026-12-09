@@ -22,15 +22,14 @@ function routeFetch(routes) {
   }
 }
 
-test("只有余额时不重复文字：name 为空、display 只写数字（回归）", () => {
+test("余额窗口只给 name 与数字：不给 balance（宿主会加「剩余」前缀）", () => {
   const windows = pointsWindows(POINTS_WITH_MATCHING_TOTAL)
   assert.equal(windows.length, 1)
   const main = windows[0]
-  assert.equal(main.name, "")
-  assert.equal(main.balance, 9911)
-  assert.equal(main.display, "9911")
-  assert.equal(main.display, String(main.balance))
-  assert.equal(/积分|剩余|,/.test(main.display), false)
+  assert.equal(main.name, "积分")
+  assert.equal(main.balance, undefined)
+  assert.equal(main.display, "9,911")
+  assert.equal(/^[\d,]+$/.test(main.display), true)
   assert.equal(main.limit, undefined)
   assert.equal(main.amount, undefined)
   assert.equal(main.used, undefined)
@@ -40,7 +39,7 @@ test("冻结积分单独成窗口，不伪造总量", () => {
   const windows = pointsWindows({ availablePoints: 100, frozenPoints: 40, totalPoints: 140, productId: null })
   assert.equal(windows.length, 2)
   assert.equal(windows[1].name, "冻结")
-  assert.equal(windows[1].balance, 40)
+  assert.equal(windows[1].balance, undefined)
   assert.equal(windows[1].limit, undefined)
   assert.equal(windows[1].display, "40")
   assert.equal(/积分|冻结|,/.test(windows[1].display), false)
@@ -51,7 +50,7 @@ test("即将过期只做 aside 窗口", () => {
   assert.equal(windows.length, 2)
   assert.equal(windows[1].name, "即将过期")
   assert.equal(windows[1].aside, true)
-  assert.equal(windows[1].balance, 200)
+  assert.equal(windows[1].balance, undefined)
   assert.equal(windows[1].display, "31 天内过期 200 积分")
 })
 
@@ -75,7 +74,9 @@ test("邀请窗口：1 / 10 只显示文字并 aside", async () => {
   assert.equal(invite.balance, undefined)
   assert.equal(invite.limit, undefined)
   assert.equal(invite.amount, undefined)
-  assert.equal(usage.windows[0].display, "9911")
+  assert.equal(usage.windows[0].display, "9,911")
+  assert.equal(usage.windows[0].name, "积分")
+  assert.equal(usage.windows[0].balance, undefined)
 })
 
 test("邀请 overview 失败时不加邀请窗口，其它窗口正常", async () => {

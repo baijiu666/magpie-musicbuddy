@@ -21,6 +21,10 @@ function creditText(value) {
   return String(Number(value) || 0)
 }
 
+function numericText(value) {
+  return (Number(value) || 0).toLocaleString("en-US")
+}
+
 async function readInviteState({ token, signal, fetchImpl }) {
   const cached = INVITE_SUMMARY_CACHE.get(token)
   if (cached && Date.now() - cached.readAt < INVITE_SUMMARY_TTL_MS) return cached.state
@@ -43,17 +47,16 @@ export function pointsWindows(points, expirations, invite) {
   const available = Number(points?.availablePoints) || 0
   const frozen = Number(points?.frozenPoints) || 0
   const windows = [
-    { name: "", balance: available, display: creditText(available) },
+    { name: "积分", display: numericText(available) },
   ]
   if (frozen > 0) {
-    windows.push({ name: "冻结", balance: frozen, display: creditText(frozen) })
+    windows.push({ name: "冻结", display: numericText(frozen) })
   }
   const expiring = Number(expirations?.totalExpiringPoints) || 0
   if (expiring > 0) {
     const days = Number(expirations?.windowDays) || 0
     windows.push({
       name: "即将过期",
-      balance: expiring,
       aside: true,
       display: `${days ? `${days} 天内过期` : "即将过期"} ${creditText(expiring)} ${CREDIT_UNIT}`,
     })
