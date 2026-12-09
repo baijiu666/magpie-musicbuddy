@@ -13,6 +13,7 @@ const MUSIC_PRICE_TAG = "300 积分/首"
 const AUDIO_ONLY_CHAT_TEXT = "该模型只输出音频，请通过 /v1/audio/speech 调用"
 const UNAVAILABLE = "unavailable"
 const CATALOG_TTL_MS = 60_000
+const CATALOG_CACHE_LIMIT = 16
 const CATALOG_CACHE = new Map()
 const TAG_MAX_LENGTH = 16
 const FALLBACK_MARK = Symbol.for("magpie.fellBack")
@@ -164,14 +165,24 @@ export function clearCatalogCache() {
   CATALOG_CACHE.clear()
 }
 
+function rememberCatalog(token, catalog) {
+  CATALOG_CACHE.delete(token)
+  CATALOG_CACHE.set(token, { readAt: Date.now(), catalog })
+  while (CATALOG_CACHE.size > CATALOG_CACHE_LIMIT) CATALOG_CACHE.delete(CATALOG_CACHE.keys().next().value)
+}
+
 export async function catalogFor({ token, signal, fetchImpl = fetch } = {}) {
   if (!token) throw upstreamError(401, ERROR_TEXT.signInMissing, { signIn: "expired" })
   const cached = CATALOG_CACHE.get(token)
-  if (cached && Date.now() - cached.readAt < CATALOG_TTL_MS) return cached.catalog
+  if (cached && Date.now() - cached.readAt < CATALOG_TTL_MS) {
+    CATALOG_CACHE.delete(token)
+    CATALOG_CACHE.set(token, cached)
+    return cached.catalog
+  }
   try {
     const catalog = await fetchCatalog({ token, signal, fetchImpl })
     if (!Object.keys(catalog).length) throw upstreamError(502, ERROR_TEXT.catalogEmpty, { code: "catalog_empty" })
-    CATALOG_CACHE.set(token, { readAt: Date.now(), catalog })
+    rememberCatalog(token, catalog)
     return catalog
   } catch (error) {
     if (Number(error?.status) === 401) throw error

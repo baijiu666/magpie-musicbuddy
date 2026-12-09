@@ -242,8 +242,95 @@ async function consumeRun({ response, signal, onText, onReasoning }) {
 }
 
 const SESSION_AND_CHAT_ATTEMPTS = 2
+const SESSION_CACHE_LIMIT = 64
+const SESSION_CACHE = new Map()
+const SESSION_INFLIGHT = new Set()
+const HASH_OFFSET = 2166136261
+const HASH_PRIME = 16777619
+
+function hashText(value, seed = HASH_OFFSET) {
+  let hash = seed
+  const text = String(value ?? "")
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, HASH_PRIME) >>> 0
+  }
+  return hash
+}
+
+function messageHash(message) {
+  return hashText(`${message.role}\u0000${message.content}`)
+}
+
+function prefixHashOf(messages, count) {
+  let hash = HASH_OFFSET
+  for (let index = 0; index < count; index += 1) {
+    hash = hashText(`${messages[index].role}\u0000${messages[index].content}\u0000`, hash)
+  }
+  return hash
+}
+
+function conversationKeyOf(token, messages) {
+  const first = messages[0] ?? { role: "", content: "" }
+  const firstUser = messages.find((message) => message.role === "user") ?? first
+  const seed = `${first.role}\u0000${String(first.content).slice(0, 200)}\u0000${String(firstUser.content).slice(0, 200)}`
+  return `${token}\u0000${hashText(seed)}`
+}
+
+export function clearSessionCache() {
+  SESSION_CACHE.clear()
+  SESSION_INFLIGHT.clear()
+}
+
+function rememberSession(key, threadId, messages) {
+  const record = {
+    threadId,
+    sentCount: messages.length,
+    prefixHash: prefixHashOf(messages, messages.length),
+    tail: messageHash(messages[messages.length - 1]),
+  }
+  SESSION_CACHE.delete(key)
+  SESSION_CACHE.set(key, record)
+  while (SESSION_CACHE.size > SESSION_CACHE_LIMIT) SESSION_CACHE.delete(SESSION_CACHE.keys().next().value)
+}
+
+function recallSession(key, messages) {
+  const record = SESSION_CACHE.get(key)
+  if (!record) return null
+  if (messages.length <= record.sentCount) return null
+  if (prefixHashOf(messages, record.sentCount) !== record.prefixHash) return null
+  if (messageHash(messages[record.sentCount - 1]) !== record.tail) return null
+  const start = messages[record.sentCount]?.role === "assistant" ? record.sentCount + 1 : record.sentCount
+  if (messages.length <= start) return null
+  if (messages[start]?.role !== "user") return null
+  SESSION_CACHE.delete(key)
+  SESSION_CACHE.set(key, record)
+  return { threadId: record.threadId, start }
+}
+
+function claimReuse(key, messages) {
+  if (SESSION_INFLIGHT.has(key)) return null
+  const reused = recallSession(key, messages)
+  if (!reused) return null
+  SESSION_INFLIGHT.add(key)
+  return reused
+}
 
 async function openRunWithSession({ token, modelId, messages, signal, fetchImpl }) {
+  const key = conversationKeyOf(token, messages)
+  const reused = claimReuse(key, messages)
+  if (reused) {
+    try {
+      const response = await openRun({ token, threadId: reused.threadId, modelId, messages: messages.slice(reused.start), signal, fetchImpl })
+      rememberSession(key, reused.threadId, messages)
+      return { threadId: reused.threadId, response }
+    } catch (error) {
+      if (!error?.sessionMissing) throw error
+      SESSION_CACHE.delete(key)
+    } finally {
+      SESSION_INFLIGHT.delete(key)
+    }
+  }
   let lastError
   for (let attempt = 0; attempt < SESSION_AND_CHAT_ATTEMPTS; attempt += 1) {
     let threadId
@@ -255,7 +342,9 @@ async function openRunWithSession({ token, modelId, messages, signal, fetchImpl 
       continue
     }
     try {
-      return { threadId, response: await openRun({ token, threadId, modelId, messages, signal, fetchImpl }) }
+      const response = await openRun({ token, threadId, modelId, messages, signal, fetchImpl })
+      rememberSession(key, threadId, messages)
+      return { threadId, response }
     } catch (error) {
       lastError = error
       if (!error?.sessionMissing) throw error

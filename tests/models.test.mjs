@@ -193,3 +193,17 @@ test("provider.models 命中缓存不再打上游", async () => {
   await plugin.provider.models({}, { auth: await auth() })
   assert.equal(calls, 1)
 })
+
+test("模型目录缓存超过 16 个 token 淘汰最旧", async () => {
+  let calls = 0
+  restoreFetch = installFetch(async () => {
+    calls += 1
+    return jsonResponse(MODELS_CAPTURE)
+  })
+  for (let index = 0; index < 17; index += 1) await catalogFor({ token: `catalog-${index}` })
+  assert.equal(calls, 17)
+  await catalogFor({ token: "catalog-16" })
+  assert.equal(calls, 17)
+  await catalogFor({ token: "catalog-0" })
+  assert.equal(calls, 18)
+})

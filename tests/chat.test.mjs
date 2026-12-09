@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test"
 import assert from "node:assert/strict"
-import { createAguiEventReader, handleChatCompletion } from "../src/chat.mjs"
+import { clearSessionCache, createAguiEventReader, handleChatCompletion } from "../src/chat.mjs"
 import {
   ANSWER_HEAD,
   CAPTURE_TEXT,
@@ -20,6 +20,7 @@ let restoreFetch = () => {}
 afterEach(() => {
   restoreFetch()
   restoreFetch = () => {}
+  clearSessionCache()
 })
 
 function captureBody() {
@@ -390,4 +391,188 @@ test("SSE 解析耗时随块数近似线性：2 MB 单帧 1 KB 切片不比 4 KB
   assert.equal(readEvents(small).length, 1)
   assert.ok(smallMs < 150, `2 MB 单帧 1 KB 切片耗时 ${smallMs.toFixed(2)} ms`)
   assert.ok(smallMs <= largeMs * 8 + 5, `1 KB ${smallMs.toFixed(2)} ms vs 4 KB ${largeMs.toFixed(2)} ms`)
+})
+
+function conversation(messages) {
+  return { model: "ds-v4.1-flash-official", messages }
+}
+
+function installConversationFetch() {
+  const sessions = []
+  const chats = []
+  restoreFetch = installFetch(routeFetch([
+    ["/sessions/create", () => {
+      sessions.push(sessions.length + 1)
+      return jsonResponse({ ok: true, session: { id: `thread-${sessions.length}` } })
+    }],
+    ["/api/agui/chat", (init) => {
+      chats.push(JSON.parse(String(init.body)))
+      return sseResponse(CAPTURE_TEXT)
+    }],
+  ]))
+  return { sessions, chats }
+}
+
+function turnOne() {
+  return [{ role: "system", content: "宿主 system" }, { role: "user", content: "第一问" }]
+}
+
+test("同一对话两轮复用 threadId，第二轮只发增量", async () => {
+  const { sessions, chats } = installConversationFetch()
+  await handleChatCompletion({ token: "reuse-token", body: conversation(turnOne()) })
+  await handleChatCompletion({
+    token: "reuse-token",
+    body: conversation([...turnOne(), { role: "assistant", content: "第一答" }, { role: "user", content: "第二问" }]),
+  })
+  assert.equal(sessions.length, 1)
+  assert.equal(chats.length, 2)
+  assert.equal(chats[0].threadId, "thread-1")
+  assert.equal(chats[1].threadId, "thread-1")
+  assert.equal(chats[0].messages.length, 2)
+  assert.equal(chats[1].messages.length, 1)
+  assert.equal(chats[1].messages[0].content, "第二问")
+})
+
+test("第二轮历史被改：新建会话并全量发送", async () => {
+  const { sessions, chats } = installConversationFetch()
+  await handleChatCompletion({ token: "edit-token", body: conversation(turnOne()) })
+  await handleChatCompletion({
+    token: "edit-token",
+    body: conversation([{ role: "system", content: "宿主 system" }, { role: "user", content: "换成别的问题" }]),
+  })
+  assert.equal(sessions.length, 2)
+  assert.equal(chats.length, 2)
+  assert.equal(chats[1].threadId, "thread-2")
+  assert.equal(chats[1].messages.length, 2)
+  assert.equal(chats[1].messages[1].content, "换成别的问题")
+})
+
+test("unknown_session：清缓存、新建、全量、成功", async () => {
+  const sessions = []
+  const chats = []
+  restoreFetch = installFetch(routeFetch([
+    ["/sessions/create", () => {
+      sessions.push(sessions.length + 1)
+      return jsonResponse({ ok: true, session: { id: `thread-${sessions.length}` } })
+    }],
+    ["/api/agui/chat", (init) => {
+      const body = JSON.parse(String(init.body))
+      chats.push(body)
+      if (chats.length === 2) return jsonResponse({ ok: false, error: { type: "unknown_session", message: "会话不存在" } }, 404)
+      return sseResponse(CAPTURE_TEXT)
+    }],
+  ]))
+  await handleChatCompletion({ token: "stale-token", body: conversation(turnOne()) })
+  const response = await handleChatCompletion({
+    token: "stale-token",
+    body: conversation([...turnOne(), { role: "assistant", content: "第一答" }, { role: "user", content: "第二问" }]),
+  })
+  assert.equal(response.status, 200)
+  assert.equal(sessions.length, 2)
+  assert.equal(chats.length, 3)
+  assert.equal(chats[1].threadId, "thread-1")
+  assert.equal(chats[1].messages.length, 1)
+  assert.equal(chats[2].threadId, "thread-2")
+  assert.equal(chats[2].messages.length, 4)
+})
+
+test("多账号同内容不串 threadId", async () => {
+  const { sessions, chats } = installConversationFetch()
+  await handleChatCompletion({ token: "account-a", body: conversation(turnOne()) })
+  await handleChatCompletion({ token: "account-b", body: conversation(turnOne()) })
+  assert.equal(sessions.length, 2)
+  assert.equal(chats[0].threadId, "thread-1")
+  assert.equal(chats[1].threadId, "thread-2")
+})
+
+test("会话缓存超过 64 条淘汰最旧", async () => {
+  const { sessions, chats } = installConversationFetch()
+  const oneTurn = (index) => conversation([{ role: "user", content: `问题 ${index}` }])
+  for (let index = 0; index < 65; index += 1) {
+    await handleChatCompletion({ token: "evict-token", body: oneTurn(index) })
+  }
+  assert.equal(sessions.length, 65)
+  await handleChatCompletion({
+    token: "evict-token",
+    body: conversation([{ role: "user", content: "问题 0" }, { role: "assistant", content: "答" }, { role: "user", content: "追问" }]),
+  })
+  assert.equal(sessions.length, 66)
+  assert.equal(chats[chats.length - 1].messages.length, 3)
+})
+
+test("并发同对话：第一路复用、第二路新建会话", async () => {
+  const sessions = []
+  const chats = []
+  let releaseFirst
+  const firstChatGate = new Promise((resolve) => {
+    releaseFirst = resolve
+  })
+  let holdIncrement = true
+  restoreFetch = installFetch(routeFetch([
+    ["/sessions/create", () => {
+      sessions.push(1)
+      return jsonResponse({ ok: true, session: { id: `thread-${sessions.length}` } })
+    }],
+    ["/api/agui/chat", async (init) => {
+      const body = JSON.parse(String(init.body))
+      chats.push(body)
+      if (holdIncrement && body.messages.length === 1) {
+        holdIncrement = false
+        await firstChatGate
+      }
+      return sseResponse(CAPTURE_TEXT)
+    }],
+  ]))
+  await handleChatCompletion({ token: "concurrent-token", body: conversation(turnOne()) })
+  const turnTwo = conversation([...turnOne(), { role: "assistant", content: "第一答" }, { role: "user", content: "第二问" }])
+  const first = handleChatCompletion({ token: "concurrent-token", body: turnTwo })
+  await new Promise((resolve) => setImmediate(resolve))
+  const second = handleChatCompletion({ token: "concurrent-token", body: turnTwo })
+  await new Promise((resolve) => setImmediate(resolve))
+  releaseFirst()
+  await Promise.all([first, second])
+  assert.equal(sessions.length, 2)
+  assert.equal(chats.length, 3)
+  assert.equal(chats[1].threadId, "thread-1")
+  assert.equal(chats[1].messages.length, 1)
+  assert.equal(chats[2].threadId, "thread-2")
+  assert.equal(chats[2].messages.length, 4)
+})
+
+test("复用失败后释放 in-flight，下一轮仍复用同一 threadId", async () => {
+  const sessions = []
+  const chats = []
+  let chatCount = 0
+  restoreFetch = installFetch(routeFetch([
+    ["/sessions/create", () => {
+      sessions.push(1)
+      return jsonResponse({ ok: true, session: { id: `thread-${sessions.length}` } })
+    }],
+    ["/api/agui/chat", (init) => {
+      chatCount += 1
+      chats.push(JSON.parse(String(init.body)))
+      if (chatCount === 2) return jsonResponse({ error: { message: "too many" } }, 429)
+      return sseResponse(CAPTURE_TEXT)
+    }],
+  ]))
+  await handleChatCompletion({ token: "release-token", body: conversation(turnOne()) })
+  const failed = await handleChatCompletion({
+    token: "release-token",
+    body: conversation([...turnOne(), { role: "assistant", content: "第一答" }, { role: "user", content: "第二问" }]),
+  })
+  assert.equal(failed.status, 429)
+  const third = await handleChatCompletion({
+    token: "release-token",
+    body: conversation([
+      ...turnOne(),
+      { role: "assistant", content: "第一答" },
+      { role: "user", content: "第二问" },
+      { role: "assistant", content: "第二答" },
+      { role: "user", content: "第三问" },
+    ]),
+  })
+  assert.equal(third.status, 200)
+  assert.equal(sessions.length, 1)
+  assert.equal(chats[chats.length - 1].threadId, "thread-1")
+  assert.equal(chats[chats.length - 1].messages.length, 3)
 })
