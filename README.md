@@ -10,7 +10,7 @@ MusicBuddy（腾讯音乐人的 AI 音乐创作平台）的 magpie provider 插�
 | 推理内容 | 可用 | `REASONING_MESSAGE_CONTENT` → `reasoning_content` 增量，不进正文 |
 | 模型目录 | 可用 | `GET /api/agui/models`；`text` + `lyrics` 7 个对话模型 + `music` 3 个语音模型（不进 `/v1/models`） |
 | 浏览器登录 | 可用 | 受控 Chromium，读 `localStorage['musicBuddyHeaderToken']` |
-| 额度卡片 | 可用 | `/api/points/current` 余额、冻结；`/api/points/upcoming-expirations` 过期积分 |
+| 额度卡片 | 可用 | `/api/points/current` 余额（只显示数字）、冻结；`/api/points/upcoming-expirations` 过期积分；`/api/referral/overview` 邀请进度 `邀请 N / 上限` |
 | 套餐名 | 可用 | `productId` 空即「免费版」；非空按 `/api/products/list` 的 `currentlyInUse` 取 |
 | 并发 | 可用 | `maxConcurrency = 8`；8 档 24 次全成功，均值 7.85–8.24s，单发 6.89s（`measurements.md` §3） |
 | 音乐生成（语音模型） | 可用 | 宿主发 `POST /v1/audio/speech`；插件返回 mp3（仅 mp3）；三模型实测成曲，300 积分/首 |
@@ -52,7 +52,7 @@ MusicBuddy（腾讯音乐人的 AI 音乐创作平台）的 magpie provider 插�
 
 ## 额度
 
-`GET /api/points/current` 返回 `{availablePoints, frozenPoints, totalPoints, productId}`。`totalPoints` 恒等于 `availablePoints + frozenPoints`，是「总量 = 剩余」，不是配额上限（`9911/9911`，`captures/16`；消耗前 `10000/10000`，`protocol.md` §5.3）。拿它当 `limit` 画进度条会让使用率恒为 0%，所以卡片只给余额：主窗口 `{ name: "积分", balance: availablePoints }`；`frozenPoints > 0` 时加「冻结积分」窗口；`totalExpiringPoints > 0` 时加 `aside`「即将过期」窗口。
+`GET /api/points/current` 返回 `{availablePoints, frozenPoints, totalPoints, productId}`。`totalPoints` 恒等于 `availablePoints + frozenPoints`，是「总量 = 剩余」，不是配额上限（`9911/9911`，`captures/16`；消耗前 `10000/10000`，`protocol.md` §5.3）。拿它当 `limit` 画进度条会让使用率恒为 0%，所以卡片只给余额：主窗口 `{ name: "", balance: availablePoints, display: String(availablePoints) }`，`display` 只写数字、`name` 留空，宿主自己格式化（`magpie quota` 显示 `10,996 left`，不再出现「积分 剩余 10,996」）。`frozenPoints > 0` 时加 `{ name: "冻结", display: String(frozenPoints) }`：冻结 = 已预扣未结算的积分（成曲提交时冻结 300，任务完成后结算）。`totalExpiringPoints > 0` 时加 `aside`「即将过期」窗口。账号卡片另显示邀请进度 `{ name: "邀请", display: "<invitedCount> / <campaign.inviteLimit>", aside: true }`（例 `1 / 10`），数据来自 `GET /api/referral/overview?campaignKey=`，与余额请求并行、按 token 缓存 60 秒；取不到、活动关闭或字段缺失时不加这一行，也不影响余额窗口。
 
 ## 已知限制
 

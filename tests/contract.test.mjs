@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { MusicBuddyPlugin } from "../index.mjs"
 import { catalogFromModels, staticCatalog } from "../src/models.mjs"
+import { clearInviteSummaryCache } from "../src/quota.mjs"
 import { installFetch, jsonResponse, MODELS_CAPTURE } from "./support.mjs"
 
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
@@ -32,7 +33,7 @@ test("清单字段齐全", () => {
   assert.ok(manifest.magpie.icon.startsWith("data:image/"))
   assert.ok(manifest.magpie.icon.length <= 1_048_576)
   assert.equal(manifest.type, "module")
-  assert.equal(manifest.version, "0.3.2")
+  assert.equal(manifest.version, "0.3.3")
   assert.equal(manifest.magpie.name, "MusicBuddy")
   assert.equal(provider.name, "MusicBuddy")
   assert.deepEqual(provider.subscription.plans, ["免费版"])
@@ -196,6 +197,7 @@ test("usage 把宿主 signal 传给额度请求", async () => {
     if (target.pathname.endsWith("/api/points/current")) return jsonResponse({ code: "0", data: { availablePoints: 1, frozenPoints: 0, productId: null } })
     if (target.pathname.endsWith("/api/points/upcoming-expirations")) return jsonResponse({ code: "0", data: { windowDays: 0, totalExpiringPoints: 0 } })
     if (target.pathname.endsWith("/user/info")) return jsonResponse({ code: "0", data: { accountId: 5491211, displayName: "M_934697" } })
+    if (target.pathname.endsWith("/api/referral/overview")) return jsonResponse({ code: "0", data: { open: true, campaign: { inviteLimit: 10 }, invitedCount: 1 } })
     throw new Error(`unexpected ${target.pathname}`)
   })
   try {
@@ -203,9 +205,11 @@ test("usage 把宿主 signal 传给额度请求", async () => {
     const usage = await plugin.auth.usage(async () => ({ access: JSON.stringify({ token: "fake-token" }) }), {}, { signal: controller.signal })
     assert.equal(usage.plan, "免费版")
     assert.equal(usage.user, "M_934697")
-    assert.equal(received.length, 3)
+    assert.equal(received.length, 4)
     assert.equal(received.every(Boolean), true)
+    assert.equal(usage.windows.find((window) => window.name === "邀请").display, "1 / 10")
   } finally {
     restore()
+    clearInviteSummaryCache()
   }
 })

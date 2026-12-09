@@ -1,6 +1,31 @@
 # CHANGELOG
 
-> 状态（2026-12-09）：宿主端到端已验证（证据见 0.1.0 的验证段）；0.2.0 邀请活动只读部分已用真实令牌实测；0.3.0 音乐生成在 `mureka_9.5` 上真实成曲；0.3.1 邀请链补上「旧账号无码」与「自己没码先领取」两条，真实 bind 已成功一次；0.3.2 起达标账号登录时会自动兑换里程碑。登录判定要求 token 与账号同时可用，原因见 `README.md` 已知限制 11。
+> 状态（2026-12-09）：宿主端到端已验证（证据见 0.1.0 的验证段）；0.2.0 邀请活动只读部分已用真实令牌实测；0.3.0 音乐生成在 `mureka_9.5` 上真实成曲；0.3.1 邀请链补上「旧账号无码」与「自己没码先领取」两条，真实 bind 已成功一次；0.3.2 起达标账号登录时会自动兑换里程碑；0.3.3 额度卡片余额只显示数字，账号卡片加「邀请 N / 上限」。登录判定要求 token 与账号同时可用，原因见 `README.md` 已知限制 11。
+
+## 0.3.3 — 2026-12-09
+额度卡片去掉重复文字，账号卡片加邀请进度。
+
+### 改了什么
+- `src/quota.mjs` 主窗口从 `{name:"积分", display:"剩余 N 积分"}` 改为 `{name:"", balance:N, display:String(N)}`；卡片由「积分 剩余 10,996」变成 `10,996`（宿主自己加千分位），不再重复。
+- 冻结窗口 `name` 从「冻结积分」改为「冻结」，`display` 只写数字；`frozenPoints === 0` 时不出现。
+- 新增邀请窗口 `{name:"邀请", display:"<invitedCount> / <campaign.inviteLimit>", aside:true}`：`readUsage` 与余额请求并行取 `GET /api/referral/overview?campaignKey=`（key 来自清单），按 token 缓存 60 秒；overview 失败、活动关闭或字段缺失时不加这一行，额度整体不受影响。
+- `src/invite.mjs` 的 `referralState` 增加 `inviteLimitPresent`、`invitedCountPresent`，用于区分「字段缺失」与「值为 0」。
+- 邀请进度受 `invite` 选项控制：`index.mjs` 的 `usage` 在调用时读选项。构造插件时宿主还没装载选项，那时读到 false，卡片就没有邀请行（实测），所以不能在构造时定值。
+- `docs/parity.md` 第 8 行与无效请求审计同步；`README.md` 额度章节补余额显示规则、冻结含义与邀请进度。
+
+### 怎么验证
+```bash
+node scripts/check.mjs
+node --test "tests/**/*.test.mjs"
+magpie quota | grep musicbuddy
+```
+- 第 1 条 95 项通过、0 失败。
+- 第 2 条 146 个用例通过、0 失败（`tests/quota.test.mjs` 18 个，新增 6 个；`tests/contract.test.mjs` 的额度用例从 3 个请求改为 4 个）。
+- 第 3 条原文：`musicbuddy · 免费版 · M_469465  subscription   10,996 left  邀请 0 / 10`、`musicbuddy · 免费版 · M_934697  subscription   9,520 left  邀请 1 / 10`；余额行无「积分」「剩余」，邀请行独立成窗口。
+
+### 未验证
+- 宿主 GUI 卡片（只核了 `magpie quota` 与 `GET /v1/magpie/quotas` 的 JSON：`name:""`、`display:"10996"`、`balance:10996`）。
+- 冻结窗口与即将过期窗口的真实渲染：两个账号当前 `frozenPoints=0`、`totalExpiringPoints=0`，只有假 fetch 覆盖。
 
 ## 0.3.2 — 2026-12-09
 里程碑自动兑换：站点唯一还能自动领的奖励。依据 `docs/reverse/musicbuddy/tasks.md` §5、§6 与 `captures/61`、`captures/63`。

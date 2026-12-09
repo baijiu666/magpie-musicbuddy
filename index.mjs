@@ -1,6 +1,7 @@
 import { MAX_CONCURRENCY, PLUGIN_ICON, PROVIDER_API, PROVIDER_ID, PROVIDER_LOGIN_URL, PROVIDER_NAME, PROVIDER_OPTIONS, PROVIDER_WEBSITE } from "./src/manifest.mjs"
 import { handleAudioSpeech } from "./src/audio.mjs"
 import { handleChatCompletion } from "./src/chat.mjs"
+import { inviteEnabled } from "./src/invite.mjs"
 import { errorResponse, ERROR_TEXT, parseJsonText, responseForError, sanitizeText } from "./src/http.mjs"
 import { browserLogin } from "./src/login.mjs"
 import { catalogFor, SDK, staticCatalog } from "./src/models.mjs"
@@ -108,7 +109,7 @@ export async function MusicBuddyPlugin(input = {}) {
       const { token } = credentialOf(await currentAuth(getAuth))
       if (!token) return { error: ERROR_TEXT.signInMissing, windows: [], signIn: "expired" }
       try {
-        const usage = await readUsage({ token, signal: options?.signal })
+        const usage = await readUsage({ token, signal: options?.signal, includeInvite: inviteEnabled(input?.magpie) })
         return {
           ...(usage.plan ? { plan: usage.plan } : {}),
           ...(usage.user ? { user: usage.user } : {}),

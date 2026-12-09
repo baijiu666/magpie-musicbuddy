@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test"
 import assert from "node:assert/strict"
-import { pointsWindows, readUsage, resolvePlanName } from "../src/quota.mjs"
+import { clearInviteSummaryCache, pointsWindows, readUsage, resolvePlanName } from "../src/quota.mjs"
 import { installFetch, jsonResponse } from "./support.mjs"
 
 const POINTS_WITH_MATCHING_TOTAL = { availablePoints: 9911, frozenPoints: 0, totalPoints: 9911, productId: null }
@@ -10,6 +10,7 @@ let restoreFetch = () => {}
 afterEach(() => {
   restoreFetch()
   restoreFetch = () => {}
+  clearInviteSummaryCache()
 })
 
 function routeFetch(routes) {
@@ -21,13 +22,15 @@ function routeFetch(routes) {
   }
 }
 
-test("totalPoints 跟随余额时不得产生 limit（回归）", () => {
+test("只有余额时不重复文字：name 为空、display 只写数字（回归）", () => {
   const windows = pointsWindows(POINTS_WITH_MATCHING_TOTAL)
   assert.equal(windows.length, 1)
   const main = windows[0]
-  assert.equal(main.name, "积分")
+  assert.equal(main.name, "")
   assert.equal(main.balance, 9911)
-  assert.equal(main.display, "剩余 9911 积分")
+  assert.equal(main.display, "9911")
+  assert.equal(main.display, String(main.balance))
+  assert.equal(/积分|剩余|,/.test(main.display), false)
   assert.equal(main.limit, undefined)
   assert.equal(main.amount, undefined)
   assert.equal(main.used, undefined)
@@ -36,10 +39,11 @@ test("totalPoints 跟随余额时不得产生 limit（回归）", () => {
 test("冻结积分单独成窗口，不伪造总量", () => {
   const windows = pointsWindows({ availablePoints: 100, frozenPoints: 40, totalPoints: 140, productId: null })
   assert.equal(windows.length, 2)
-  assert.equal(windows[1].name, "冻结积分")
+  assert.equal(windows[1].name, "冻结")
   assert.equal(windows[1].balance, 40)
   assert.equal(windows[1].limit, undefined)
-  assert.equal(windows[1].display, "冻结 40 积分")
+  assert.equal(windows[1].display, "40")
+  assert.equal(/积分|冻结|,/.test(windows[1].display), false)
 })
 
 test("即将过期只做 aside 窗口", () => {
@@ -54,6 +58,103 @@ test("即将过期只做 aside 窗口", () => {
 test("没有过期积分时不加窗口", () => {
   const windows = pointsWindows(POINTS_WITH_MATCHING_TOTAL, { windowDays: 31, totalExpiringPoints: 0, items: [] })
   assert.equal(windows.length, 1)
+})
+
+test("邀请窗口：1 / 10 只显示文字并 aside", async () => {
+  restoreFetch = installFetch(routeFetch([
+    ["/api/points/current", () => jsonResponse({ code: "0", data: POINTS_WITH_MATCHING_TOTAL })],
+    ["/api/points/upcoming-expirations", () => jsonResponse({ code: "0", data: { windowDays: 0, totalExpiringPoints: 0 } })],
+    ["/user/info", () => jsonResponse({ code: "0", data: { accountId: 5491211, displayName: "M_934697" } })],
+    ["/api/referral/overview", () => jsonResponse({ code: "0", data: { open: true, campaign: { inviteLimit: 10 }, invitedCount: 1 } })],
+  ]))
+  const usage = await readUsage({ token: "invite-token-ok", includeInvite: true })
+  const invite = usage.windows.find((window) => window.name === "邀请")
+  assert.ok(invite)
+  assert.equal(invite.display, "1 / 10")
+  assert.equal(invite.aside, true)
+  assert.equal(invite.balance, undefined)
+  assert.equal(invite.limit, undefined)
+  assert.equal(invite.amount, undefined)
+  assert.equal(usage.windows[0].display, "9911")
+})
+
+test("邀请 overview 失败时不加邀请窗口，其它窗口正常", async () => {
+  restoreFetch = installFetch(routeFetch([
+    ["/api/points/current", () => jsonResponse({ code: "0", data: { availablePoints: 500, frozenPoints: 20, productId: null } })],
+    ["/api/points/upcoming-expirations", () => jsonResponse({ code: "0", data: { windowDays: 0, totalExpiringPoints: 0 } })],
+    ["/user/info", () => jsonResponse({ code: "0", data: { accountId: 1, displayName: "M" } })],
+    ["/api/referral/overview", () => jsonResponse({ code: "090001", message: "数据异常" })],
+  ]))
+  const usage = await readUsage({ token: "invite-token-failed", includeInvite: true })
+  assert.equal(usage.windows.some((window) => window.name === "邀请"), false)
+  assert.equal(usage.windows.length, 2)
+  assert.equal(usage.windows[0].display, "500")
+  assert.equal(usage.windows[1].name, "冻结")
+  assert.equal(usage.windows[1].display, "20")
+})
+
+test("活动关闭或字段缺失时不加邀请窗口", () => {
+  assert.equal(pointsWindows(POINTS_WITH_MATCHING_TOTAL, null, { open: false, campaignPresent: true, invitedCount: 1, invitedCountPresent: true, inviteLimit: 10, inviteLimitPresent: true }).length, 1)
+  assert.equal(pointsWindows(POINTS_WITH_MATCHING_TOTAL, null, { open: true, campaignPresent: false, invitedCount: 1, invitedCountPresent: true, inviteLimit: 10, inviteLimitPresent: true }).length, 1)
+  assert.equal(pointsWindows(POINTS_WITH_MATCHING_TOTAL, null, { open: true, campaignPresent: true, invitedCount: 1, invitedCountPresent: false, inviteLimit: 10, inviteLimitPresent: true }).length, 1)
+  assert.equal(pointsWindows(POINTS_WITH_MATCHING_TOTAL, null, { open: true, campaignPresent: true, invitedCount: 1, invitedCountPresent: true, inviteLimit: 0, inviteLimitPresent: true }).length, 1)
+  assert.equal(pointsWindows(POINTS_WITH_MATCHING_TOTAL, null, { open: true, campaignPresent: true, invitedCount: 1, invitedCountPresent: true, inviteLimit: 10, inviteLimitPresent: true }).length, 2)
+})
+
+test("60 秒内第二次 readUsage 不重复请求 overview", async () => {
+  let overviewCalls = 0
+  restoreFetch = installFetch(async (url) => {
+    const target = new URL(String(url))
+    if (target.pathname.endsWith("/api/points/current")) return jsonResponse({ code: "0", data: POINTS_WITH_MATCHING_TOTAL })
+    if (target.pathname.endsWith("/api/points/upcoming-expirations")) return jsonResponse({ code: "0", data: { windowDays: 0, totalExpiringPoints: 0 } })
+    if (target.pathname.endsWith("/user/info")) return jsonResponse({ code: "0", data: { accountId: 1, displayName: "M" } })
+    if (target.pathname.endsWith("/api/referral/overview")) {
+      overviewCalls += 1
+      return jsonResponse({ code: "0", data: { open: true, campaign: { inviteLimit: 10 }, invitedCount: 3 } })
+    }
+    throw new Error(`unexpected ${target.pathname}`)
+  })
+  const first = await readUsage({ token: "invite-token-cache", includeInvite: true })
+  const second = await readUsage({ token: "invite-token-cache", includeInvite: true })
+  assert.equal(overviewCalls, 1)
+  assert.equal(first.windows.find((window) => window.name === "邀请").display, "3 / 10")
+  assert.equal(second.windows.find((window) => window.name === "邀请").display, "3 / 10")
+})
+
+test("不同 token 各查一次 overview", async () => {
+  let overviewCalls = 0
+  restoreFetch = installFetch(async (url) => {
+    const target = new URL(String(url))
+    if (target.pathname.endsWith("/api/points/current")) return jsonResponse({ code: "0", data: POINTS_WITH_MATCHING_TOTAL })
+    if (target.pathname.endsWith("/api/points/upcoming-expirations")) return jsonResponse({ code: "0", data: { windowDays: 0, totalExpiringPoints: 0 } })
+    if (target.pathname.endsWith("/user/info")) return jsonResponse({ code: "0", data: { accountId: 1, displayName: "M" } })
+    if (target.pathname.endsWith("/api/referral/overview")) {
+      overviewCalls += 1
+      return jsonResponse({ code: "0", data: { open: true, campaign: { inviteLimit: 10 }, invitedCount: 0 } })
+    }
+    throw new Error(`unexpected ${target.pathname}`)
+  })
+  await readUsage({ token: "invite-token-a", includeInvite: true })
+  await readUsage({ token: "invite-token-b", includeInvite: true })
+  assert.equal(overviewCalls, 2)
+})
+
+test("默认不请求邀请 overview（邀请选项关闭时零请求）", async () => {
+  let overviewCalls = 0
+  restoreFetch = installFetch(async (url) => {
+    const target = new URL(String(url))
+    if (target.pathname.endsWith("/api/points/current")) return jsonResponse({ code: "0", data: POINTS_WITH_MATCHING_TOTAL })
+    if (target.pathname.endsWith("/api/points/upcoming-expirations")) return jsonResponse({ code: "0", data: { windowDays: 0, totalExpiringPoints: 0 } })
+    if (target.pathname.endsWith("/user/info")) return jsonResponse({ code: "0", data: { accountId: 1, displayName: "M" } })
+    if (target.pathname.endsWith("/api/referral/overview")) {
+      overviewCalls += 1
+      return jsonResponse({ code: "0", data: { open: true, campaign: { inviteLimit: 10 }, invitedCount: 2 } })
+    }
+    throw new Error(`unexpected ${target.pathname}`)
+  })
+  const usage = await readUsage({ token: "invite-token-off" })
+  assert.equal(overviewCalls, 0)
+  assert.equal(usage.windows.some((window) => window.name === "邀请"), false)
 })
 
 test("productId 为空即免费版", async () => {

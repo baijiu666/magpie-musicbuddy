@@ -1,9 +1,17 @@
 import { FREE_PLAN_NAME } from "./manifest.mjs"
+import { readReferralOverview } from "./invite.mjs"
 import { ENDPOINTS, requestJson } from "./http.mjs"
 
 const CREDIT_UNIT = "积分"
 const PLAN_TRANSACTION_TYPES = ["SVIP", "POINT_PACKAGE"]
 const PLAN_NAME_CACHE = new Map()
+const INVITE_WINDOW_NAME = "邀请"
+const INVITE_SUMMARY_TTL_MS = 60_000
+const INVITE_SUMMARY_CACHE = new Map()
+
+export function clearInviteSummaryCache() {
+  INVITE_SUMMARY_CACHE.clear()
+}
 
 function asArray(value) {
   return Array.isArray(value) ? value : []
@@ -13,14 +21,32 @@ function creditText(value) {
   return String(Number(value) || 0)
 }
 
-export function pointsWindows(points, expirations) {
+async function readInviteState({ token, signal, fetchImpl }) {
+  const cached = INVITE_SUMMARY_CACHE.get(token)
+  if (cached && Date.now() - cached.readAt < INVITE_SUMMARY_TTL_MS) return cached.state
+  try {
+    const state = await readReferralOverview({ token, signal, fetchImpl })
+    INVITE_SUMMARY_CACHE.set(token, { readAt: Date.now(), state })
+    return state
+  } catch {
+    return null
+  }
+}
+
+function inviteWindowOf(state) {
+  if (!state || state.open !== true || !state.campaignPresent) return null
+  if (!state.invitedCountPresent || !state.inviteLimitPresent || !(state.inviteLimit > 0)) return null
+  return { name: INVITE_WINDOW_NAME, display: `${state.invitedCount} / ${state.inviteLimit}`, aside: true }
+}
+
+export function pointsWindows(points, expirations, invite) {
   const available = Number(points?.availablePoints) || 0
   const frozen = Number(points?.frozenPoints) || 0
   const windows = [
-    { name: "积分", balance: available, display: `剩余 ${creditText(available)} ${CREDIT_UNIT}` },
+    { name: "", balance: available, display: creditText(available) },
   ]
   if (frozen > 0) {
-    windows.push({ name: "冻结积分", balance: frozen, display: `冻结 ${creditText(frozen)} ${CREDIT_UNIT}` })
+    windows.push({ name: "冻结", balance: frozen, display: creditText(frozen) })
   }
   const expiring = Number(expirations?.totalExpiringPoints) || 0
   if (expiring > 0) {
@@ -32,6 +58,8 @@ export function pointsWindows(points, expirations) {
       display: `${days ? `${days} 天内过期` : "即将过期"} ${creditText(expiring)} ${CREDIT_UNIT}`,
     })
   }
+  const inviteWindow = inviteWindowOf(invite)
+  if (inviteWindow) windows.push(inviteWindow)
   return windows
 }
 
@@ -60,11 +88,12 @@ export async function resolvePlanName({ token, productId, signal, fetchImpl = fe
   return FREE_PLAN_NAME
 }
 
-export async function readUsage({ token, signal, fetchImpl = fetch, prefetchedAccount } = {}) {
-  const [points, expirations, account] = await Promise.all([
+export async function readUsage({ token, signal, fetchImpl = fetch, prefetchedAccount, includeInvite = false } = {}) {
+  const [points, expirations, account, invite] = await Promise.all([
     requestJson(ENDPOINTS.pointsCurrent, { token, signal, fetchImpl }),
     requestJson(ENDPOINTS.pointsExpirations, { token, signal, fetchImpl }).catch(() => null),
     prefetchedAccount ? Promise.resolve(prefetchedAccount) : requestJson(ENDPOINTS.userInfo, { token, signal, fetchImpl }).catch(() => null),
+    includeInvite ? readInviteState({ token, signal, fetchImpl }) : Promise.resolve(null),
   ])
   const data = points?.data ?? {}
   const plan = await resolvePlanName({ token, productId: data?.productId, signal, fetchImpl })
@@ -74,6 +103,6 @@ export async function readUsage({ token, signal, fetchImpl = fetch, prefetchedAc
     ...(plan ? { plan } : {}),
     ...(user ? { user } : {}),
     ...(accountId ? { accountId } : {}),
-    windows: pointsWindows(data, expirations?.data),
+    windows: pointsWindows(data, expirations?.data, invite),
   }
 }
