@@ -1,6 +1,6 @@
 import { FREE_PLAN_NAME } from "./manifest.mjs"
 import { readReferralOverview } from "./invite.mjs"
-import { ENDPOINTS, requestJson } from "./http.mjs"
+import { ENDPOINTS, requestJson, sanitizeText } from "./http.mjs"
 
 const CREDIT_UNIT = "积分"
 const PLAN_TRANSACTION_TYPES = ["SVIP", "POINT_PACKAGE"]
@@ -8,6 +8,33 @@ const PLAN_NAME_CACHE = new Map()
 const INVITE_WINDOW_NAME = "邀请"
 const INVITE_SUMMARY_TTL_MS = 60_000
 const INVITE_SUMMARY_CACHE = new Map()
+const SHANGHAI_OFFSET_MS = 480 * 60 * 1000
+const BUSINESS_DAY_MS = 24 * 60 * 60 * 1000
+const DAILY_LOGIN_DAY = new Map()
+const DAILY_LOGIN_REPEAT_REASON = "本次运行已经初始化过今天的会话"
+
+export function clearDailyLoginCache() {
+  DAILY_LOGIN_DAY.clear()
+}
+
+export function shanghaiBusinessDayStart(now = Date.now()) {
+  return Math.floor((now + SHANGHAI_OFFSET_MS) / BUSINESS_DAY_MS) * BUSINESS_DAY_MS - SHANGHAI_OFFSET_MS
+}
+
+export async function ensureDailyLogin({ token, accountKey, signal, fetchImpl = fetch, now = Date.now() } = {}) {
+  const businessDay = shanghaiBusinessDayStart(now)
+  const memoKey = String(accountKey ?? "").trim() || String(token ?? "")
+  if (DAILY_LOGIN_DAY.get(memoKey) === businessDay) {
+    return { status: "skipped", reason: DAILY_LOGIN_REPEAT_REASON }
+  }
+  try {
+    await requestJson(ENDPOINTS.sessionBootstrap, { token, method: "POST", body: {}, signal, fetchImpl })
+    DAILY_LOGIN_DAY.set(memoKey, businessDay)
+    return { status: "ok" }
+  } catch (error) {
+    return { status: "failed", reason: sanitizeText(error?.message ?? error) }
+  }
+}
 
 export function clearInviteSummaryCache() {
   INVITE_SUMMARY_CACHE.clear()
@@ -102,10 +129,12 @@ export async function readUsage({ token, signal, fetchImpl = fetch, prefetchedAc
   const plan = await resolvePlanName({ token, productId: data?.productId, signal, fetchImpl })
   const user = String(account?.data?.displayName ?? "").trim()
   const accountId = String(account?.data?.accountId ?? "").trim()
+  const dailyLogin = await ensureDailyLogin({ token, accountKey: accountId, signal, fetchImpl })
   return {
     ...(plan ? { plan } : {}),
     ...(user ? { user } : {}),
     ...(accountId ? { accountId } : {}),
+    dailyLogin,
     windows: pointsWindows(data, expirations?.data, invite),
   }
 }

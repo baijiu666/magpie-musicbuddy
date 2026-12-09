@@ -370,3 +370,24 @@ test("只有 aborted 标记的裸对象：true 立即取消，false 不取消", 
   assert.doesNotThrow(() => forwardAbortSignal({ aborted: "true" }, missingInner))
   assert.equal(missingInner.signal.aborted, false)
 })
+
+test("登录后初始化当日会话：metadata 记 dailyLogin", async () => {
+  let bootstrapCalls = 0
+  const fetchImpl = routeFetch([
+    ["/user/info", () => jsonResponse({ code: "0", data: { accountId: 5491211, displayName: "M_934697" } })],
+    ["/api/session/bootstrap", () => {
+      bootstrapCalls += 1
+      return jsonResponse({ code: "0", message: "success", data: null })
+    }],
+    ...usageRoutes(),
+  ])
+  const result = await completeLogin({
+    account: { data: { accountId: 5491211, displayName: "M_934697" } },
+    values: { token: "fake-token" },
+    fetchImpl,
+    magpie: { option: () => false },
+  })
+  assert.equal(result.type, "success")
+  assert.deepEqual(result.metadata.dailyLogin, { status: "ok" })
+  assert.equal(bootstrapCalls, 1)
+})

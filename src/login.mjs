@@ -172,6 +172,7 @@ export async function completeLogin({ account, values, signal, fetchImpl = fetch
       nickname: identity.displayName,
       plan: String(usage?.plan ?? "").trim() || FREE_PLAN_NAME,
       kind: "browser",
+      ...(usage?.dailyLogin ? { dailyLogin: usage.dailyLogin } : {}),
       ...inviteMetadata,
     },
   }

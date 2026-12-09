@@ -1,6 +1,33 @@
 # CHANGELOG
 
-> 状态（2026-12-09）：宿主端到端已验证（证据见 0.1.0 的验证段）；0.2.0 邀请活动只读部分已用真实令牌实测；0.3.0 音乐生成在 `mureka_9.5` 上真实成曲；0.3.1 邀请链补上「旧账号无码」与「自己没码先领取」两条，真实 bind 已成功一次；0.3.2 起达标账号登录时会自动兑换里程碑；0.3.3 额度卡片加邀请进度并按宿主反馈去重，0.3.4 余额窗口改成纯文字窗口（显示「积分 10,996」），0.3.5 做三处性能优化，0.3.6 复用上游会话（多轮对话每轮省 1 次往返）并给模型目录缓存加 16 条上限。登录判定要求 token 与账号同时可用，原因见 `README.md` 已知限制 11。
+> 状态（2026-12-09）：宿主端到端已验证（证据见 0.1.0 的验证段）；0.2.0 邀请活动只读部分已用真实令牌实测；0.3.0 音乐生成在 `mureka_9.5` 上真实成曲；0.3.1 邀请链补上「旧账号无码」与「自己没码先领取」两条，真实 bind 已成功一次；0.3.2 起达标账号登录时会自动兑换里程碑；0.3.3 额度卡片加邀请进度并按宿主反馈去重，0.3.4 余额窗口改成纯文字窗口（显示「积分 10,996」），0.3.5 做三处性能优化，0.3.6 复用上游会话（多轮对话每轮省 1 次往返）并给模型目录缓存加 16 条上限，0.3.7 查明每日登录奖励来自 `POST /api/session/bootstrap` 并接上。登录判定要求 token 与账号同时可用，原因见 `README.md` 已知限制 11。
+
+## 0.3.7 — 2026-12-09
+每日登录奖励：查明发放机制，接上登录与额度刷新。
+
+### 改了什么
+- `src/http.mjs` 的 `ENDPOINTS` 增加 `sessionBootstrap: "/api/session/bootstrap"`。
+- `src/quota.mjs` 新增 `shanghaiBusinessDayStart`（UTC+8、24 小时，对齐前端 `Qa()` 的 `Zr=480`、`cn=1440*6e4`）与 `ensureDailyLogin`：按账号 id 记当天业务日，命中就跳过；调用 `POST /api/session/bootstrap`（body `{}`），失败返回 `{status:"failed", reason}`、不写当天标记，下次重试。
+- `readUsage` 尾部调用 `ensureDailyLogin`，所以登录后读额度与每次额度卡片刷新都会走到，每业务日每账号最多一次；`completeLogin` 把结果写进 `metadata.dailyLogin = { status, reason? }`。
+- 没有新增任何「领取」接口调用：站点不存在签到、任务或领取接口。
+
+### 怎么查清的
+- 157 个前端 JS 全量下载（12,084,084 字节），提取 246 条接口路径；points 域只有 `current` / `consumptions` / `reward-rules` / `rules` / `tools/price` / `upcoming-expirations`，全 bundle「签到」0 命中。
+- 客户端机制：`Ya=e=>Te({url:"/api/session/bootstrap",method:"POST"},e)`，`Xa({bootstrapOncePerBusinessDay})` 用业务日键去重，`Sst` 传 `bootstrapOncePerBusinessDay:!0`，`e0e()` 在 `visibilitychange` / `focus` 跨业务日时补发。
+- 真实调用（`captures/65`）：账号 M_934697 bootstrap 前余额 17518 / 流水 158，调用后 18518 / 159，新增 `2026-12-09 15:37:30 GRANT +1000 每日登录MusicBuddy赠送`；同日再调一次无变化；当天新注册的 M_469465 调了不发（服务端判资格）。
+- 规则原文（`/api/points/reward-rules`）：`DAILY_LOGIN`「每日登录MusicBuddy赠送 / 1000积分，当日有效 / 每个账号每天奖励一次」。
+
+### 怎么验证
+```bash
+node scripts/check.mjs --allow-untracked
+node --test "tests/**/*.test.mjs"
+```
+- 第 1 条 99 项通过、0 失败。
+- 第 2 条 176 个用例通过、0 失败；新增 6 个：业务日按 Asia/Shanghai 划分、同业务日只发一次、跨业务日再发、失败不记天且重试、`readUsage` 带 `dailyLogin`、登录 metadata 带 `dailyLogin`。
+
+### 未验证
+- 跨天后的真实补发（需要在另一个业务日再跑一次 bootstrap；今天已用掉 12-09 的份额）。
+- 服务端判资格的具体规则（新账号首日不发、其他限制未知）。
 
 ## 0.3.6 — 2026-12-09
 复用上游会话，多轮对话不再每轮建会话。

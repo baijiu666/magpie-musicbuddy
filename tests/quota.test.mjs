@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test"
 import assert from "node:assert/strict"
-import { clearInviteSummaryCache, pointsWindows, readUsage, resolvePlanName } from "../src/quota.mjs"
+import { clearDailyLoginCache, clearInviteSummaryCache, ensureDailyLogin, pointsWindows, readUsage, resolvePlanName, shanghaiBusinessDayStart } from "../src/quota.mjs"
 import { installFetch, jsonResponse } from "./support.mjs"
 
 const POINTS_WITH_MATCHING_TOTAL = { availablePoints: 9911, frozenPoints: 0, totalPoints: 9911, productId: null }
@@ -11,6 +11,7 @@ afterEach(() => {
   restoreFetch()
   restoreFetch = () => {}
   clearInviteSummaryCache()
+  clearDailyLoginCache()
 })
 
 function routeFetch(routes) {
@@ -255,4 +256,75 @@ test("同一 productId 的套餐名只查一次 products/list", async () => {
   assert.equal(first.plan, "连续包月")
   assert.equal(second.plan, "连续包月")
   assert.equal(productRequests, 1)
+})
+
+test("业务日按 Asia/Shanghai 划分：UTC 15:59:59 仍属前一天", () => {
+  assert.equal(shanghaiBusinessDayStart(Date.parse("2026-12-09T15:59:59.000Z")), Date.parse("2026-12-08T16:00:00.000Z"))
+  assert.equal(shanghaiBusinessDayStart(Date.parse("2026-12-09T16:00:00.000Z")), Date.parse("2026-12-09T16:00:00.000Z"))
+})
+
+test("每日登录：同一业务日只发一次 session/bootstrap，第二次跳过", async () => {
+  let bootstrapCalls = 0
+  restoreFetch = installFetch(routeFetch([
+    ["/api/session/bootstrap", () => {
+      bootstrapCalls += 1
+      return jsonResponse({ code: "0", message: "success", data: null })
+    }],
+  ]))
+  const now = Date.parse("2026-12-09T10:00:00.000Z")
+  const first = await ensureDailyLogin({ token: "fake", accountKey: "5491211", now })
+  const second = await ensureDailyLogin({ token: "fake", accountKey: "5491211", now: now + 3600_000 })
+  assert.deepEqual(first, { status: "ok" })
+  assert.equal(second.status, "skipped")
+  assert.equal(bootstrapCalls, 1)
+})
+
+test("每日登录：跨业务日再发一次", async () => {
+  let bootstrapCalls = 0
+  restoreFetch = installFetch(routeFetch([
+    ["/api/session/bootstrap", () => {
+      bootstrapCalls += 1
+      return jsonResponse({ code: "0", message: "success", data: null })
+    }],
+  ]))
+  const now = Date.parse("2026-12-09T10:00:00.000Z")
+  await ensureDailyLogin({ token: "fake", accountKey: "5491211", now })
+  const next = await ensureDailyLogin({ token: "fake", accountKey: "5491211", now: now + 24 * 3600_000 })
+  assert.equal(next.status, "ok")
+  assert.equal(bootstrapCalls, 2)
+})
+
+test("每日登录：bootstrap 失败不抛错，也不记成当天已做，下次重试", async () => {
+  let bootstrapCalls = 0
+  restoreFetch = installFetch(routeFetch([
+    ["/api/session/bootstrap", () => {
+      bootstrapCalls += 1
+      return jsonResponse({ code: "INTERNAL_ERROR", message: "boom", data: null })
+    }],
+  ]))
+  const now = Date.parse("2026-12-09T10:00:00.000Z")
+  const first = await ensureDailyLogin({ token: "fake", accountKey: "5491211", now })
+  const second = await ensureDailyLogin({ token: "fake", accountKey: "5491211", now: now + 60_000 })
+  assert.equal(first.status, "failed")
+  assert.ok(first.reason.length > 0)
+  assert.equal(second.status, "failed")
+  assert.equal(bootstrapCalls, 2)
+})
+
+test("readUsage 带 dailyLogin，第二次读额度不再发 bootstrap", async () => {
+  let bootstrapCalls = 0
+  restoreFetch = installFetch(routeFetch([
+    ["/api/points/current", () => jsonResponse({ code: "0", data: POINTS_WITH_MATCHING_TOTAL })],
+    ["/api/points/upcoming-expirations", () => jsonResponse({ code: "0", data: { windowDays: 31, totalExpiringPoints: 0, items: [] } })],
+    ["/user/info", () => jsonResponse({ code: "0", data: { accountId: 5491211, displayName: "M_934697" } })],
+    ["/api/session/bootstrap", () => {
+      bootstrapCalls += 1
+      return jsonResponse({ code: "0", message: "success", data: null })
+    }],
+  ]))
+  const first = await readUsage({ token: "fake" })
+  const second = await readUsage({ token: "fake" })
+  assert.deepEqual(first.dailyLogin, { status: "ok" })
+  assert.equal(second.dailyLogin.status, "skipped")
+  assert.equal(bootstrapCalls, 1)
 })

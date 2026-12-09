@@ -180,6 +180,17 @@ RUN_STARTED → CUSTOM musicbuddy.assistant_reply → TEXT_MESSAGE_START → REA
 
 样本 `captures/18-user-info-authenticated.txt`：`{"code":"0","data":{"accountId":5491211,"blacklisted":false,"hasLogo":false,"userStatus":50,"phone":"+86*<masked>","displayName":"M_934697","featureKeys":["MUSICBUDDY_ACCESS"],"phoneBound":true}}`。显示名取 `displayName`；其余 `accountId`、`phone`（服务端已脱敏）、`phoneBound`、`blacklisted`、`hasLogo`、`userStatus`、`featureKeys`。`/v2/v2/account/userInfo` 在 `www.musicbuddy.cn` 返回 SPA HTML（不在 `/openapi` 前缀下），不能作账号接口。
 
+### 5.5 每日登录奖励（`POST /api/session/bootstrap`）
+
+- 接口：`POST /api/session/bootstrap`，body `{}`，响应 `{"code":"0","message":"success","data":null}`。
+- 发放：当天第一次 bootstrap 时，服务端自动发 `DAILY_LOGIN`（`rewardPoints=1000`、`validityDays=1`、`frequencySummary=每个账号每天奖励一次`）。`captures/65` 实测：bootstrap 前余额 17518 / 流水 158 条，调用后 3 秒内变成 18518 / 159 条，新增 `2026-12-09 15:37:30 GRANT +1000 每日登录MusicBuddy赠送`。
+- 去重：同一业务日再调一次 bootstrap，余额与流水都不变（`captures/65` 实验 B）；服务端按业务日判重。
+- 资格：当天新注册的账号不另发每日登录（`captures/65` 实验 C，账号 M_469465）。资格由服务端判定，客户端不判断。
+- 业务日：Asia/Shanghai。前端 `Qa(e)` 用 `Zr=480`（分钟）与 `cn=1440*6e4` 取当天 00:00 的毫秒值，`bootstrapSession()` 以它为键，同一天只发一次。
+- 触发点：`Sst` 传 `bootstrapOncePerBusinessDay: true`，会话建立时调一次；`e0e()` 在 `visibilitychange` / `focus` 时若跨了业务日再调一次（长时间开着的页面也会补发）。
+- 没有签到：157 个 JS 全量提取 246 条接口，points 域只有 `current` / `consumptions` / `reward-rules` / `rules` / `tools/price` / `upcoming-expirations`；全 bundle「签到」0 命中，也没有 checkin / sign / daily-login / task / claim 接口。`/api/points/checkin`、`/api/points/daily-login`、`/api/reward/daily-login` 等一律返回 `090013 该接口禁用`（未知路由的统一回答）。
+- 对插件的含义：登录或读额度时发一次 bootstrap（每业务日每账号一次）即可拿到当日份额；没有任何需要用户点击的领取动作。
+
 ## 6. 登录态
 
 ### 6.1 登录入口

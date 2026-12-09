@@ -27,6 +27,7 @@
 | CUSTOM 事件（计费/标题/上下文用量） | 未对接 | 上游下发 `musicbuddy.run_billing_summary`、`context_usage_updated`（`captures/14:191`）；插件不发 usage，也不篡改 |
 | 邀请活动与里程碑 | 已对齐（bind 真实成功一次；里程碑领取路径未真实触发） | 桌面端先 `GET /api/referral/overview` 读自己的码与绑定状态，没码时 `POST /api/referral/code/claim` 领取，`canClaimMilestone` 为真且 `milestoneReward` 为 null 时 `POST /api/referral/milestone/claim`，再 `POST /api/referral/bind {inviteCode}`（`invite.md` §1.3、§2、§4.2、§7；`tasks.md` §5、§6）；插件 `collectInviteMetadata` 读 overview、自己没码且活动开放时先领码、达标时自动兑换里程碑（`milestoneMetadata`）、按「账号库账号（含没存码的旧账号，用其令牌现取）→ 内置码」取候选、每码先查名额、同一个码只 bind 一次（`src/invite.mjs`）；真实结果与样本见 `CHANGELOG.md` 0.3.1 / 0.3.2 |
 | 图标来源 | 已对齐 | 官网 `apple-touch-icon` `sizes="180x180"`（`captures/01-home.html`）：`https://cdn-y.tencentmusic.com/fe/musicbuddy/base/app-install/apple-touch-icon.png` 实测 HTTP 200 `image/png` 9286 字节、PNG 头 180×180，data URI 12406 字符（≤1MB），写进 `package.json` 的 `magpie.icon` 与 `providers.musicbuddy.icon` |
+| 每日登录奖励 | 已对齐 | 桌面端当天第一次 `POST /api/session/bootstrap` 时服务端自动发 `DAILY_LOGIN` +1000（`protocol.md` §5.5、`captures/65`）；客户端 `bootstrapOncePerBusinessDay` + 焦点跨天补发；插件 `ensureDailyLogin` 按 Asia/Shanghai 业务日每账号发一次，登录与额度刷新都会走到（`src/quota.mjs`）；站点无签到页与领取接口 |
 ## 性能分解（`measurements.md` §2–§3；单账号，`ds-v4.1-flash-official`，prompt=`1`）
 
 | 段 | 实测 | 说明 |

@@ -14,6 +14,7 @@ MusicBuddy（腾讯音乐人的 AI 音乐创作平台）的 magpie provider 插�
 | 套餐名 | 可用 | `productId` 空即「免费版」；非空按 `/api/products/list` 的 `currentlyInUse` 取 |
 | 并发 | 可用 | `maxConcurrency = 8`；8 档 24 次全成功，均值 7.85–8.24s，单发 6.89s（`measurements.md` §3） |
 | 音乐生成（语音模型） | 可用 | 宿主发 `POST /v1/audio/speech`；插件返回 mp3（仅 mp3）；三模型实测成曲，300 积分/首 |
+| 每日登录奖励 | 可用 | 每业务日每账号调一次 `POST /api/session/bootstrap`，服务端自动发 1000 积分（当日有效）。站点没有签到页或领取接口，见「每日登录奖励」 |
 
 ## 使用
 
@@ -54,6 +55,12 @@ MusicBuddy（腾讯音乐人的 AI 音乐创作平台）的 magpie provider 插�
 
 `GET /api/points/current` 返回 `{availablePoints, frozenPoints, totalPoints, productId}`。`totalPoints` 恒等于 `availablePoints + frozenPoints`，是「总量 = 剩余」，不是配额上限（`9911/9911`，`captures/16`；消耗前 `10000/10000`，`protocol.md` §5.3）。拿它当 `limit` 画进度条会让使用率恒为 0%，所以卡片只给余额，用文字窗口：主窗口 `{ name: "积分", display: "10,996" }`（千分位由插件补），`frozenPoints > 0` 时加 `{ name: "冻结", display: "300" }`。不给 `balance`：宿主对带 `balance` 的窗口加「剩余」前缀（实测显示「剩余 10,996」），文字窗口原样输出（实测「积分 10,996」）。冻结 = 已预扣未结算的积分（成曲提交时冻结 300，任务完成后结算）。`totalExpiringPoints > 0` 时加 `aside`「即将过期」文字窗口。账号卡片另显示邀请进度 `{ name: "邀请", display: "<invitedCount> / <campaign.inviteLimit>", aside: true }`（例 `1 / 10`），数据来自 `GET /api/referral/overview?campaignKey=`，与余额请求并行、按 token 缓存 60 秒；取不到、活动关闭或字段缺失时不加这一行，也不影响余额窗口。
 
+## 每日登录奖励
+
+站点没有签到页，也没有签到或领取接口。每日 1000 积分由服务端在**当天第一次 `POST /api/session/bootstrap`** 时自动发放（`protocol.md` §5.5；实测 `captures/65`：调用后 3 秒内余额 17518→18518，流水新增「2026-12-09 15:37:30 GRANT +1000 每日登录MusicBuddy赠送」）。
+
+插件在 `readUsage` 里调 `ensureDailyLogin`（`src/quota.mjs`）：登录后读额度、以及每次额度卡片刷新都会走到，按 Asia/Shanghai 业务日与账号 id 去重，同一业务日同一账号只发一次；服务端自己也会按天判重，重复调用不会多发。当天新注册的账号服务端不发（资格由服务端判），插件不做判断。失败只记 `metadata.dailyLogin = { status: "failed", reason }`，不影响登录。
+
 ## 已知限制
 
 | # | 限制 | 说明 |
@@ -70,6 +77,7 @@ MusicBuddy（腾讯音乐人的 AI 音乐创作平台）的 magpie provider 插�
 | 10 | 链式邀请依赖账号库与登录顺序 | 按 `plugin-auth.json` 插入顺序取，不按后缀字典序；首个账号的键是裸 `musicbuddy`。旧账号没存 `metadata.inviteCode` 时用它的令牌现取码，不再掉出候选链 |
 | 11 | QQ 首次登录后站点要求绑手机号 | 插件以「token 与 `/user/info` 的 `accountId` 同时有效」判定登录完成，只拿到 token 按失败处理、不落库 |
 | 12 | `voice` / `response_format` 被忽略；试听与下载授权未接 | 请求只读 `model` 与 `input`，一律返回 mp3（`src/audio.mjs` 的 `handleAudioSpeech`）；`stream_url` 试听、`POST /api/asset/createDownload`（4800 点/次）、`wav_file_id` 未实现 |
+| 13 | 每日登录由服务端判资格 | 插件只保证「每业务日每账号发一次 bootstrap」；当天新注册的账号服务端不另发（`captures/65` 实验 C），插件不做补偿也判断不了 |
 
 ## 测试
 

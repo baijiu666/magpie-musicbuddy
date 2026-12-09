@@ -4,6 +4,7 @@ export const ENDPOINTS = Object.freeze({
   chat: "/api/agui/chat",
   models: "/api/agui/models",
   sessionCreate: "/api/agui/sessions/create",
+  sessionBootstrap: "/api/session/bootstrap",
   generationStatus: "/api/agui/generation-status",
   audioContent: "/api/asset/audioContent",
   pointsCurrent: "/api/points/current",

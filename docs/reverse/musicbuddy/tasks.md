@@ -12,7 +12,7 @@
 |---|---|---|---|
 | 1 | 是否存在任务中心 | 不存在。`/rewards` 是「积分信息」弹窗，三个 tab：完成任务获得积分 / 积分消耗规则 / 积分明细；第一个 tab 只渲染 `reward-rules` 两条文案，无按钮、无 POST | 反编译 + 抓包 |
 | 2 | 首登奖励 | 存在，10000 积分（30 天），首次登录时服务端自动入账，流水标题「首次登录MusicBuddy赠送」；无领取接口，也无领取 UI | 抓包实证 |
-| 3 | 每日登录 | 规则文案存在（1000 积分、当日有效、每天一次），但无签到/领取接口；账号 A 跨 12-08/12-09 两天只有一次登录事件，两天流水均无发放记录 → 未生效或只在「重新登录事件」发放 | 配置实证 + 抓包否定 |
+| 3 | 每日登录 | 规则 1000 积分、当日有效、每天一次；**当天第一次 `POST /api/session/bootstrap` 时服务端自动发放**（账号 A 实测 +1000，同日重复调用不再发，新账号首日不发）。没有领取接口，参数只有空 body | 抓包实证（`captures/65`）+ 反编译 |
 | 4 | 签到 | 不存在。`/points/checkin`、`/points/daily-login`、`/sign-in/status` 全部 090013「该接口禁用」；前端 chunk 无签到页 | 抓包 + 反编译 |
 | 5 | 邀请绑定奖励 | 自动发放，邀请人与被邀请人各 1000 积分（7 天有效），`grantStatus=SUCCEEDED`、`pointsGrantedAt` 与 `boundAt` 同秒；无领取接口 | 抓包实证 |
 | 6 | 里程碑领取 | 唯一主动领取接口 `POST /api/referral/milestone/claim`；条件含「付费邀请人数 ≥ paidTargetCount=5」；`canClaimMilestone` 由服务端算，前端只取 `open && canClaimMilestone`；点击按钮直接发请求，无二次确认 | 抓包 + 反编译 |
@@ -47,7 +47,7 @@
 | `/openapi/musicbuddy/api/referral/code/claim` | POST `{campaignKey}` | `data.inviteCode`（6 位 `[A-Z0-9]`） | `REFERRAL_*`（`invite.md` §2） | 反编译 |
 | `/openapi/musicbuddy/api/referral/bind` | POST `{inviteCode}` | `bindingStatus=BOUND`、`inviteCode`、`rewards[]`（本次发放） | `REFERRAL_PHONE_REQUIRED`、`REFERRAL_SELF_INVITE`、`REFERRAL_ALREADY_BOUND`、`REFERRAL_CAPACITY_EXHAUSTED`、`REFERRAL_CAMPAIGN_CLOSED`、`REFERRAL_BUSY`、`REFERRAL_VERSION_CONFLICT` | 反编译 + 抓包（结果侧） |
 | `/openapi/musicbuddy/api/referral/milestone/claim` | POST `{campaignKey}` | `rewardStage:"MILESTONE"`、`pointsAmount`、`promotionAmount`、`claimNo`（1..99，可空） | `REFERRAL_MILESTONE_INELIGIBLE`（实测）、`REFERRAL_CAMPAIGN_CLOSED`、`REFERRAL_BUSY`、`REFERRAL_VERSION_CONFLICT` | 抓包 + 反编译 |
-| `/openapi/musicbuddy/api/session/bootstrap` | POST `{}` | `data:null`；不发放积分 | 090001/100010 | 抓包 |
+| `/openapi/musicbuddy/api/session/bootstrap` | POST `{}` | `data:null`；当天第一次调用时服务端发 `DAILY_LOGIN` +1000（） | 090001/100010 | 抓包 |
 
 - `milestoneReward` / `badge` 形状：`{code:"REFERRAL_PIONEER", number:1..99}`；前端只认这个 code 才显示称号编号。
 - `rewardStage` 见到的值：`INVITER_BIND`、`INVITEE_BIND`（`MILESTONE` 由领取响应返回）；`behaviorText` 取值：`已登录`（绑定）、`已订阅`（付费）、`已作歌`。
@@ -61,10 +61,12 @@
 
 ## 4. 每日登录与签到
 
-- 规则文案存在：`DAILY_LOGIN`，1000 积分、`validityDays=1`、每账号每天一次（抓包，两账号一致）。
-- 无任何接口：`/points/daily-login`、`/points/checkin`、`/sign-in/status`、`/api/tasks`、`/points/tasks` 全部 090013（抓包，`captures/64`）；`main` 的懒加载表没有签到页或任务页 chunk；全 bundle 无「签到」「每日」字符串，`DAILY_LOGIN` 只用于把规则文案映射成展示 key `daily-login`。
-- 流水证据（抓包）：账号 A 141 条记录里 GRANT 仅首登与邀请两条，无「每日登录MusicBuddy赠送」；账号 A 在 12-09 活跃（多条扣费）但仍无发放。
-- 结论：**站点没有签到功能**；每日登录奖励在现有观测下未发放。最可能的口径是「每次重新登录时由服务端补发当日份额」，本项目仅有一次登录事件，无法证伪 → 未决（§8）。
+- 规则文案：`DAILY_LOGIN`，1000 积分、`validityDays=1`、`frequencySummary=每个账号每天奖励一次`（`captures/34`，两账号一致）。
+- 没有签到功能：157 个前端 JS 全量下载（12,084,084 字节）后提取 246 条接口路径，points 域只有 `current` / `consumptions` / `reward-rules` / `rules` / `tools/price` / `upcoming-expirations`；全 bundle「签到」0 命中，没有 checkin / sign / daily-login / task / claim 接口。`DAILY_LOGIN` 只用于把规则文案映射成展示 key `daily-login`。
+- **发放机制：当天第一次 `POST /api/session/bootstrap` 时服务端自动发**（`captures/65`）。实测账号 M_934697 调用前后：余额 17518→18518、流水 158→159，新增 `2026-12-09 15:37:30 GRANT +1000 每日登录MusicBuddy赠送`；同日再调一次不重复发放；当天新注册的 M_469465 调了也不发（服务端按资格判）。
+- 客户端：`Ya=e=>Te({url:"/api/session/bootstrap",method:"POST"},e)`，`Xa({bootstrapOncePerBusinessDay})` 用 `Qa(Date.now()).startMs` 做业务日键（`Zr=480` 分钟 = Asia/Shanghai，`cn=1440*6e4`），同业务日只发一次；`Sst` 传 `bootstrapOncePerBusinessDay:!0`，会话建立时调一次，`e0e()` 在 `visibilitychange` / `focus` 跨业务日时补发。
+- 对插件的含义：登录与读额度时发一次 bootstrap（每业务日每账号一次）即可拿到当日份额；没有需要用户点击的领取动作，也没有可传的参数。
+- 更正：早先「站点无签到、每日登录未发放」的结论来自只有一次登录事件时的流水观察；现已用 bootstrap 实测证伪「不发放」，正确结论见 `protocol.md` §5.5 与 `captures/65`。
 
 ## 5. 邀请活动：激励一 / 激励二 / 里程碑
 
@@ -82,7 +84,7 @@
 | 绑定他人邀请码（+1000 积分） | `POST referral/bind` | 登录后 `canBind && binding===null` | 否 | 已实现；`REFERRAL_ALREADY_BOUND` 视为成功、`CAPACITY_EXHAUSTED` 换下一个码 |
 | 里程碑兑换（5000 积分 + 5000 音乐推 + 称号） | `POST referral/milestone/claim` | 登录后 `open && canClaimMilestone && milestoneReward===null` | 否（无二次确认，无副作用风险由服务端资格兜底） | 已实现（0.3.2，`src/invite.mjs` 的 `milestoneMetadata`）：只在真资格时调一次，`REFERRAL_MILESTONE_INELIGIBLE` 记 `skipped` 不重试 |
 | 首登 10000 积分 | 无接口 | 首次登录 | 否 | 登录即到账，不要写任何领取调用 |
-| 每日登录 1000 积分 | 无接口 | 无 | 否 | 无可自动化动作；不要伪造签到请求 |
+| 每日登录 1000 积分 | `POST session/bootstrap` | 登录后、每业务日每账号一次（服务端按当天判重） | 否 | 已实现（0.3.7）：`src/quota.mjs` 的 `ensureDailyLogin` 在登录与读额度时调一次 |
 | 被邀请人作歌（推断给邀请人 1000 音乐推） | 无接口（服务端按 `songQualifiedAt` 判） | 被邀请人出歌后 | 是（要花 300 积分成曲） | 不作任务自动执行：成本 300 积分，且生成歌曲不可逆 |
 | 完善资料（昵称/头像） | 未发现接口 | — | — | 站点没有该任务，也不发积分 |
 | 绑定手机 | `POST mobile/loginBind`（需短信码） | 参与邀请前的前置条件 | 是 | 不发积分，只影响 `REFERRAL_PHONE_REQUIRED` |
@@ -98,7 +100,7 @@
 
 | # | 未决 | 现状 | 下一步 |
 |---|---|---|---|
-| 1 | 每日登录 1000 是否在「重新登录」时发放 | 两天只观测到一次登录事件；`session/bootstrap` 不发放；无任何接口 | 需要一次跨天重新登录（浏览器登录）后看流水；或确认规则是否仅文案 |
+| 1 | ~~每日登录 1000 是否在「重新登录」时发放~~ 已解决 | 当天第一次 `POST /api/session/bootstrap` 时自动发放，与是否重新登录无关；同日重复调用不发 | —（`captures/65`） |
 | 2 | `code/claim` 在已有邀请码时是否幂等 | 未调用（担心码轮换）；插件现有逻辑只在 null 时调 | 如需验证，选一个无分享价值的测试账号调用一次并比对 `inviteCode` |
 | 3 | 里程碑重复领取的服务端错误码 | 前端用 `milestoneReward!=null` 拦截，服务端码未实测 | 只有真达到 5 个付费邀请人才能验证 |
 | 4 | 首登 10000 的到期口径 | 文案 30 天，`upcoming-expirations` 返回 0 条 | 观察跨 30 天后余额与流水；可能首登积分不过期 |
@@ -107,7 +109,7 @@
 
 ## 9. 产物
 
-- 样本：`captures/60-points-ledger-grants-20261209.txt`、`61-referral-overview-20261209.txt`、`62-referral-rewards-autogrant-20261209.txt`、`63-referral-milestone-claim-ineligible-20261209.txt`、`64-points-task-endpoint-absence.txt`。
+- 样本：`captures/60-points-ledger-grants-20261209.txt`、`61-referral-overview-20261209.txt`、`62-referral-rewards-autogrant-20261209.txt`、`63-referral-milestone-claim-ineligible-20261209.txt`、`64-points-task-endpoint-absence.txt`、`65-points-daily-login-bootstrap-20261209.txt`。
 - 既有：`captures/34-points-reward-rules.txt`、`30`~`35`（referral）、`55`（计价）、`invite.md`（邀请全流程与错误码）。
 
 ## 10. 插件实现位置（0.3.2）
@@ -122,3 +124,15 @@
 | 结果 | 成功（`rewardStage === "MILESTONE"`）→ `metadata.milestone = { status: "claimed", pointsAmount, promotionAmount, claimNo }`；`REFERRAL_MILESTONE_INELIGIBLE` → `skipped`；其它 → `failed`，都带 `reason` |
 | 失败策略 | 只调一次、不重试、不影响登录；选项关闭时不发请求 |
 | 实测边界 | 两账号 `canClaimMilestone=false`（`captures/61`），真实兑换成功路径未触发；无资格调用见 `captures/63`（HTTP 200 + `REFERRAL_MILESTONE_INELIGIBLE`，无状态变化） |
+
+## 11. 每日登录的实现位置（0.3.7）
+
+| 项 | 位置 |
+|---|---|
+| 接口 | `POST /api/session/bootstrap`，body `{}`（`src/http.mjs` 的 `ENDPOINTS.sessionBootstrap`） |
+| 业务日 | `src/quota.mjs` 的 `shanghaiBusinessDayStart`：UTC+8、一天 24 小时，对齐前端 `Qa()` |
+| 去重 | `DAILY_LOGIN_DAY` 按账号 id 记当天业务日；命中即跳过，不发请求 |
+| 失败策略 | 失败只返回 `{status:"failed", reason}`，不抛错、不写当天标记，下次读额度重试 |
+| 调用点 | `readUsage` 尾部调用 `ensureDailyLogin`：登录（`completeLogin` 读额度）与每次额度卡片刷新都会走到；每业务日每账号最多一次 |
+| 结果 | 登录结果带 `metadata.dailyLogin = {status:"ok"|"skipped"|"failed", reason?}` |
+| 实测 | `captures/65`：bootstrap 后 3 秒内余额 +1000、流水新增「每日登录MusicBuddy赠送」；同日重复调用无变化 |
