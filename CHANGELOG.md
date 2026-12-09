@@ -1,6 +1,26 @@
 # CHANGELOG
 
-> 状态（2026-12-09）：宿主端到端已验证（证据见 0.1.0 的验证段）；0.2.0 邀请活动只读部分已用真实令牌实测；0.3.0 音乐生成在 `mureka_9.5` 上真实成曲；0.3.1 邀请链补上「旧账号无码」与「自己没码先领取」两条，真实 bind 已成功一次；0.3.2 起达标账号登录时会自动兑换里程碑；0.3.3 额度卡片加邀请进度并按宿主反馈去重，0.3.4 余额窗口改成纯文字窗口（显示「积分 10,996」），0.3.5 做三处性能优化，0.3.6 复用上游会话（多轮对话每轮省 1 次往返）并给模型目录缓存加 16 条上限，0.3.7 查明每日登录奖励来自 `POST /api/session/bootstrap` 并接上，0.3.8 把 AG-UI 客户端工具机制测清（平台自有工具会触发 TOOL_CALL，宿主工具不会）。登录判定要求 token 与账号同时可用，原因见 `README.md` 已知限制 11。
+> 状态（2026-12-09）：宿主端到端已验证（证据见 0.1.0 的验证段）；0.2.0 邀请活动只读部分已用真实令牌实测；0.3.0 音乐生成在 `mureka_9.5` 上真实成曲；0.3.1 邀请链补上「旧账号无码」与「自己没码先领取」两条，真实 bind 已成功一次；0.3.2 起达标账号登录时会自动兑换里程碑；0.3.3 额度卡片加邀请进度并按宿主反馈去重，0.3.4 余额窗口改成纯文字窗口（显示「积分 10,996」），0.3.5 做三处性能优化，0.3.6 复用上游会话（多轮对话每轮省 1 次往返）并给模型目录缓存加 16 条上限，0.3.7 查明每日登录奖励来自 `POST /api/session/bootstrap` 并接上，0.3.8 把 AG-UI 客户端工具机制测清（平台自有工具会触发 TOOL_CALL，宿主工具不会），0.3.9 深挖 DAW 与 MCP 两条路：DAW 客户端工具确能调用，宿主自定义工具仍无入口。登录判定要求 token 与账号同时可用，原因见 `README.md` 已知限制 11。
+
+## 0.3.9 — 2026-12-09
+AG-UI 客户端工具深挖。只改文档，不改代码：宿主自定义工具依然没有入口，四条路逐条排除。
+
+### 逐方向结果（原文 `captures/67`）
+- MCP：MusicBuddy 只做 MCP 服务端（`/oauth/mcp/authorize`、`/mcp-authorization`、`/mcp/consent/*`）；全量 JS 无 `jsonrpc` / `tools/list` / `mcpServers`，不能挂载外部 MCP server。
+- 服务端白名单：DAW 场景用真实工程 `project_id=20173` + 26 个 `client_tool_names` + `client_protocol_version:3` + `runtime_capabilities` + 43 项 `supported_operation_types` + 闭合 v1 `cursor_snapshot`（且会话按 `{state:{agent_id:"daw"}}` 创建）时，`read_daw_project_state` 真实产生 `TOOL_CALL_START` / `TOOL_CALL_ARGS` / `TOOL_CALL_END`；把 `get_server_time` 塞进 `client_tool_names` 并带 schema，模型仍只调 DAW 工具。缺能力集 → `daw_client_update_required`；会话 agent 不符 → 409 `agent_mismatch`。
+- 回传语义：`POST /api/agui/tool-call` 的 `state` 必须是对象、`args` 必须是工具结果对象（两条 400 原文），自造工程状态回传得到 `RUN_ERROR tool_execution_error`。
+- 注册接口：281 条接口里与工具相关的只有 `/api/agui/tool-call`，没有 tools 注册入口。
+
+### 结论
+- 客户端工具链路是真的（DAW 26 个名字可被调用、可回传），但名字与 schema 都在服务端；`tools` 只能筛选平台目录，不能新增工具。
+- 因此仍不实现 tools 透传与 `tool_calls` 映射：宿主会等一个永远不来的回调。缺的是服务端的「客户端工具透传/注册」能力或 MCP 客户端支持。
+
+### 怎么验证
+```bash
+node scripts/check.mjs --allow-untracked
+node --test "tests/**/*.test.mjs"
+```
+- 第 1 条 99 项通过、0 失败；第 2 条 176 个用例通过、0 失败（只改文档）。
 
 ## 0.3.8 — 2026-12-09
 AG-UI 客户端工具机制复核。只改文档，不改代码：结论是宿主工具不能透传。

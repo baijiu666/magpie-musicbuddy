@@ -112,17 +112,19 @@ RUN_STARTED → CUSTOM musicbuddy.assistant_reply → TEXT_MESSAGE_START → REA
 
 ### 3.7 客户端工具（AG-UI tools / TOOL_CALL）
 
-来源 `main-BBFF1FS7.js`（旧包对应 `fI` / `BU` / `mD` / `gN`），实测 `captures/66`。
+来源 `main-BBFF1FS7.js`（旧包对应 `fI` / `BU` / `mD` / `gN`），实测 `captures/66`、`captures/67`。
 
 | 项 | 结论 |
 |---|---|
 | 工具形状 | `RunAgentInput.tools[] = {name, description, parameters}`，`parameters` 是 JSON Schema；**不是** OpenAI 的 `function` 包装。多带 `metadata` 等服务端返回 400「tools[0] 包含未声明字段：metadata」 |
 | 放哪 | 非 DAW 的客户端工具进 `tools`；26 个 DAW 工具名（`vD`）不进 `tools`，只进 `state.daw_context.client_tool_names` 并补 `client_protocol_version: 3` |
-| 场景键 | `state.agent_id`：主对话 `"music"`，DAW 页 `"daw"`。`forwardedProps = {clientRuntime, clientCapabilities:[已注册客户端工具名]}`，`clientRuntime` web 端为 `"web"` |
-| 谁会被调用 | 只有平台自己的工具目录：`ask_questionnaire` 实测触发 `TOOL_CALL_START`；产品自己注册的 `external_source.open` 与自定义 `get_server_time` 都不进模型工具表，模型回答「工具列表里没有」 |
-| 帧形态 | `TOOL_CALL_START{toolCallId, toolCallName}` → `ACTIVITY_SNAPSHOT{activityType:"musicbuddy.capability"}` → `TOOL_CALL_END` → `CUSTOM render.<tool>`（参数在 render 的 `props` 里），**没有 `TOOL_CALL_ARGS` / `TOOL_CALL_RESULT`**，run 立即结束 |
-| 结果回传 | `POST /api/agui/tool-call`，body `{threadId, runId, tool_name, tool_call_id, args, state, user_message}`；续跑体另带 `messages:[{id:"tool-result", role:"tool", toolCallId, content}]`、`tools:[]`、`forwardedProps` |
-| DAW 门槛 | `state.agent_id="daw"` 时 `state.daw_context` 必须带 `project_id`（正整数）与闭合 v1 `cursor_snapshot`，缺一个就 400；没有真实 DAW 工程无法构造 |
+| 场景键 | `state.agent_id`：主对话 `"music"`，DAW 页 `"daw"`。**会话必须按同一 agent 创建**：用 `{state:{}}` 建的会话再发 daw 请求 → HTTP 409 `agent_mismatch`「当前会话属于 music Agent，不能切换为 daw」。`forwardedProps = {clientRuntime, clientCapabilities:[已注册客户端工具名]}`，`clientRuntime` web 端为 `"web"` |
+| 谁会被调用 | 只有平台自己的工具：music 场景 `ask_questionnaire` 触发 `TOOL_CALL_START`；DAW 场景（真实 `project_id` + 齐全能力集）`read_daw_project_state` 触发。产品自己注册的 `external_source.open`、自定义 `get_server_time` 都不进模型工具表；把 `get_server_time` 塞进 DAW 的 `client_tool_names` 也无效，模型仍只调 `read_daw_project_state`（`captures/67` §2.4） |
+| 帧形态 | UI 工具（`ask_questionnaire`）：`TOOL_CALL_START` → `ACTIVITY_SNAPSHOT` → `TOOL_CALL_END` → `CUSTOM render.<tool>`，无 `TOOL_CALL_ARGS`，run 立即结束。DAW 工具：`TOOL_CALL_START{rawEvent.clientToolContinuation:true}` → `TOOL_CALL_ARGS{delta:"{}"}` → `TOOL_CALL_END`，run 结束等待客户端回传 |
+| 结果回传 | `POST /api/agui/tool-call`，body `{threadId, runId, tool_name, tool_call_id, args, state, user_message}`。`state` **必须是对象**（字符串 → 400「state 必须是对象」）；`args` **必须是工具结果对象**（缺失 → 400「args 必须是对象」）；`runId` 用 toolCallId 或原 runId 都接受 |
+| DAW 门槛 | `daw_context` 必须 `project_id`（正整数）+ `client_protocol_version: 3` + 26 个 `client_tool_names` + `runtime_capabilities`（`daw.runtime-control@1` / `daw.cursor-read@1` / `daw.ai-confirmed-source@1`）+ `supported_operation_types`（43 项 `xxx@1`）+ 闭合 v1 `cursor_snapshot`；缺项返回 `daw_client_update_required`。`project_id` 从 `GET /openapi/musicbuddy/wasm/projects/page` 取 |
+| MCP | MusicBuddy 只做 MCP **服务端**（`/oauth/mcp/authorize` + `/mcp/consent/*` 授权页）；全量 JS 无 `jsonrpc` / `tools/list` / `mcpServers`，不能挂载外部 MCP server |
+| 注册接口 | 不存在。281 条接口里与工具相关的只有 `/api/agui/tool-call`；没有 tools 注册入口，服务端不为未知名字生成 schema |
 | 对插件的含义 | 宿主自定义工具转成 `tools` 只会被静默丢弃，宿主等不到工具回调；不要把 TOOL_CALL 映射成 OpenAI `tool_calls` |
 
 ## 4. 模型目录

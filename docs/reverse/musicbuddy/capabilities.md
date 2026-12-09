@@ -88,6 +88,20 @@
 
 结论：平台自带 UI 工具（`ask_questionnaire`、`render_component` 一类）会被模型调用，并以 `CUSTOM render.*` 下发；**调用方自定义的工具不会进入模型工具表**。宿主工具转成 AG-UI `tools` 只是多发一个被忽略的字段。全部原文见 `captures/66-agui-client-tools-20261209.txt`。
 
+### 2.4 2026-12-09 深挖：DAW 工具能调，自定义工具仍然不行
+
+`captures/67-agui-client-tools-deep-20261209.txt` 记录全部原文。
+
+| 方向 | 做法 | 结果 |
+|---|---|---|
+| MCP 客户端 | 全量 JS 搜 `jsonrpc` / `tools/list` / `mcpServers` / `McpClient` | 0 命中。MCP 只有服务端方向：`/oauth/mcp/authorize`、`/mcp-authorization` 页、`/mcp/consent/*`（授权确认）。不能挂载外部 MCP server |
+| 注册接口 | 281 条接口里搜 tools register / agent tools | 只有 `/api/agui/tool-call`；没有注册入口 |
+| DAW 客户端工具 | 用真实工程 `project_id=20173`（`GET /wasm/projects/page`）+ 26 个 `client_tool_names` + `client_protocol_version:3` + `runtime_capabilities` + 43 项 `supported_operation_types` + 闭合 v1 `cursor_snapshot`，且会话按 `{state:{agent_id:"daw"}}` 创建 | **`TOOL_CALL_START:read_daw_project_state`** + `TOOL_CALL_ARGS{delta:"{}"}` + `TOOL_CALL_END`，`rawEvent.clientToolContinuation:true`。缺能力集 → `daw_client_update_required`；会话 agent 不符 → HTTP 409 `agent_mismatch` |
+| DAW 里塞自定义名 | `client_tool_names` 追加 `get_server_time`，`tools` 带它的 schema，prompt 明确「只调用 get_server_time」 | 模型仍只调 `read_daw_project_state`；自定义名被忽略 |
+| 回传语义 | `POST /api/agui/tool-call` | `state` 必须是对象（字符串 → 400「state 必须是对象」）；`args` 必须是工具结果对象（缺失 → 400「args 必须是对象」）；自造结果 → `RUN_ERROR tool_execution_error` |
+
+结论：客户端工具链路是真的（DAW 26 个名字可被调用、可回传），但**名字与 schema 都写在服务端**；`tools` 只决定「平台目录里哪些工具这次可用」，不能新增工具。宿主自定义工具进不了模型工具表，缺的是服务端的「客户端工具透传/注册」能力或 MCP 客户端支持。
+
 ## 3. 附件与多模态输出
 
 - 使用客户端工具的路径只有两条：产品内置 DAW 工具（`vD` 固定清单，只在 DAW 场景经 `state.daw_context.client_tool_names` 生效，且要真实 `project_id` 与 `cursor_snapshot`）与平台 UI 工具（`ask_questionnaire` 等，由服务端工具目录决定）。与宿主无关；宿主工具不应转发，转发了只会多一个被忽略的字段，宿主若据此等待工具回调会永远等不到（`captures/66`）。
@@ -97,12 +111,12 @@
 
 | # | 未决项 | 缺什么 |
 |---|---|---|
-| 1 | DAW 场景下客户端工具是否会被模型真实调用（`state.daw_context.client_tool_names`） | 2026-12-09 定位到两道门槛：`project_id` 必须是正整数、`cursor_snapshot` 必须符合闭合 v1 契约（`captures/66` 场景 D/H/I 的 400 原文）；临时填 `project_id:1` 仍被 cursor 契约挡下。缺一个真实 DAW 工程，未测 |
+| 1 | DAW 场景下客户端工具是否会被模型真实调用（`state.daw_context.client_tool_names`） | 已解决：真实工程 `project_id=20173` + 齐全能力集 + `{state:{agent_id:"daw"}}` 会话下，`read_daw_project_state` 产生 `TOOL_CALL_START` / `TOOL_CALL_ARGS` / `TOOL_CALL_END`（`captures/67` §2.3）。仍未测：回传真实工程状态后能否成功续跑（自造结果被工具执行侧拒绝） |
 | 2 | `render_component` / `ask_questionnaire` 等 UI 类服务端工具是否产生 TOOL_CALL | 已解决：`ask_questionnaire` 实测产生 `TOOL_CALL_START` + `ACTIVITY_SNAPSHOT` + `CUSTOM render.ask_questionnaire`，run 立即结束（`captures/66` 场景 K） |
 
 ## 5. 积分消耗
 
-2026-12-08 轮：起始 9802，text-only 数组与图片/binary part 全 400 计 0 点，`get_server_time` 首次 2 点、重跑 1 点，问工具表 3 点，结束 9796，合计 6 点；2026-12-09 轮（7 模型逐个）：图片 0 点，工具轮 113 点（2+12+5+27+64+2+1）。
+2026-12-08 轮：起始 9802，text-only 数组与图片/binary part 全 400 计 0 点，`get_server_time` 首次 2 点、重跑 1 点，问工具表 3 点，结束 9796，合计 6 点；2026-12-09 轮（7 模型逐个）：图片 0 点，工具轮 113 点（2+12+5+27+64+2+1）。2026-12-09 深挖轮（`captures/67`）：DAW 会话 4 次 + 回传 6 次，约 15 点（18518 → 18503）。
 
 ## 6. 插件 capabilities（逐字段）
 
