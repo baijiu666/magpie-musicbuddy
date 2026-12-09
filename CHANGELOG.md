@@ -1,6 +1,26 @@
 # CHANGELOG
 
-> 状态（2026-12-09）：宿主端到端已验证（证据见 0.1.0 的验证段）；0.2.0 邀请活动只读部分已用真实令牌实测；0.3.0 音乐生成在 `mureka_9.5` 上真实成曲；0.3.1 邀请链补上「旧账号无码」与「自己没码先领取」两条，真实 bind 已成功一次；0.3.2 起达标账号登录时会自动兑换里程碑；0.3.3 额度卡片加邀请进度并按宿主反馈去重，0.3.4 余额窗口改成纯文字窗口（显示「积分 10,996」），0.3.5 做三处性能优化，0.3.6 复用上游会话（多轮对话每轮省 1 次往返）并给模型目录缓存加 16 条上限，0.3.7 查明每日登录奖励来自 `POST /api/session/bootstrap` 并接上。登录判定要求 token 与账号同时可用，原因见 `README.md` 已知限制 11。
+> 状态（2026-12-09）：宿主端到端已验证（证据见 0.1.0 的验证段）；0.2.0 邀请活动只读部分已用真实令牌实测；0.3.0 音乐生成在 `mureka_9.5` 上真实成曲；0.3.1 邀请链补上「旧账号无码」与「自己没码先领取」两条，真实 bind 已成功一次；0.3.2 起达标账号登录时会自动兑换里程碑；0.3.3 额度卡片加邀请进度并按宿主反馈去重，0.3.4 余额窗口改成纯文字窗口（显示「积分 10,996」），0.3.5 做三处性能优化，0.3.6 复用上游会话（多轮对话每轮省 1 次往返）并给模型目录缓存加 16 条上限，0.3.7 查明每日登录奖励来自 `POST /api/session/bootstrap` 并接上，0.3.8 把 AG-UI 客户端工具机制测清（平台自有工具会触发 TOOL_CALL，宿主工具不会）。登录判定要求 token 与账号同时可用，原因见 `README.md` 已知限制 11。
+
+## 0.3.8 — 2026-12-09
+AG-UI 客户端工具机制复核。只改文档，不改代码：结论是宿主工具不能透传。
+
+### 查了什么
+- 157 个前端 JS 全量下载（12,084,084 字节），定位工具注册表与请求构造：`mI`（工具映射）、`GU`（DAW 名单分流）、`vD`（26 个 DAW 工具名）、`jw`（补 `daw_context`）、`QDe`（run 输入）、`JDe`（tool-call 续跑）、`IC`（`/api/agui/tool-call` 传输）。
+- 工具 schema 是扁平 `{name, description, parameters}`；`parameters` 为 JSON Schema；服务端严格校验，多带 `metadata` 直接 400。
+- 放置：非 DAW 工具进 `RunAgentInput.tools`；DAW 名字只进 `state.daw_context.client_tool_names` + `client_protocol_version: 3`，并要求 `project_id`（正整数）与闭合 v1 `cursor_snapshot`。
+- 真实逐场景实测 11 次（`captures/66`）：`ask_questionnaire` 触发 `TOOL_CALL_START` + `ACTIVITY_SNAPSHOT` + `CUSTOM render.ask_questionnaire`；产品自己的 `external_source.open`、自定义 `get_server_time` 都被静默丢弃，模型明确回答「工具列表里没有」；`/api/agui/tool-call` 接受调用但 args 不过校验时以 `RUN_ERROR tool_execution_error` 结束。
+
+### 结论
+- 机制真实存在，但只对平台自己的工具目录生效；宿主自定义工具永远不会被调用。
+- 因此不实现 tools 透传，也不把 `TOOL_CALL_*` 映射成 OpenAI `tool_calls`：宿主会等一个永远不来的回调。`capabilities.toolcall = false` 保持。
+
+### 怎么验证
+```bash
+node scripts/check.mjs --allow-untracked
+node --test "tests/**/*.test.mjs"
+```
+- 第 1 条 99 项通过、0 失败；第 2 条 176 个用例通过、0 失败（本次只改文档，用例未增减）。
 
 ## 0.3.7 — 2026-12-09
 每日登录奖励：查明发放机制，接上登录与额度刷新。

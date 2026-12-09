@@ -72,7 +72,7 @@ MusicBuddy（腾讯音乐人的 AI 音乐创作平台）的 magpie provider 插�
 | 5 | 不做上游会话管理 | 不改名、不删除、不置顶；宿主直接聊天，不传标题 |
 | 6 | `090037 网关路由超时` 在建会话时偶发 | 同一请求内重试一次，仍失败返回 503 |
 | 7 | 不设本地超时 | 只跟随宿主取消信号；唯一本机上限是 CDP 读页面（`src/login.mjs` 的 `LOCAL_DEBUG_TIMEOUT_MS = 2000`） |
-| 8 | 视觉与客户端工具不支持 | 7 个模型逐个实测：图片 7/7 400、工具 7/7 无 `TOOL_CALL`（`captures/7x-01`～`7x-07`）；附件被宿主拍平成占位文本，图片也不转上游（`capabilities.attachment = false`） |
+| 8 | 视觉不支持；客户端工具只对平台自有工具生效 | 图片输入 7/7 400（`captures/7x-01`～`7x-07`），附件被宿主拍平、图片不转上游（`capabilities.attachment = false`）。AG-UI 客户端工具机制确实存在：`ask_questionnaire` 实测触发 `TOOL_CALL_START`（`captures/66`），但只有平台工具目录里的工具会被调用；宿主自定义工具与产品自己的 `external_source.open` 都被静默丢弃，模型明确回答「工具列表里没有」，所以插件不转发 tools、也不映射 tool_calls（`protocol.md` §3.7） |
 | 9 | 邀请 bind 与里程碑领取未真实触发 | bind 成功一次（第 2 个账号绑 `7WGAX9`，第 1 个账号 `invitedCount` 0→1）；`SELF_INVITE` / `CAPACITY_EXHAUSTED` / `ALREADY_BOUND` / `PHONE_REQUIRED` 与里程碑达标兑换仍只有假 fetch 覆盖（两账号 `canClaimMilestone=false`，见 `invite.md` §10、`captures/61`） |
 | 10 | 链式邀请依赖账号库与登录顺序 | 按 `plugin-auth.json` 插入顺序取，不按后缀字典序；首个账号的键是裸 `musicbuddy`。旧账号没存 `metadata.inviteCode` 时用它的令牌现取码，不再掉出候选链 |
 | 11 | QQ 首次登录后站点要求绑手机号 | 插件以「token 与 `/user/info` 的 `accountId` 同时有效」判定登录完成，只拿到 token 按失败处理、不落库 |

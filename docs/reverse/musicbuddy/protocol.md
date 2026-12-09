@@ -110,6 +110,21 @@ RUN_STARTED → CUSTOM musicbuddy.assistant_reply → TEXT_MESSAGE_START → REA
 
 思考走 `REASONING_MESSAGE_*`、正文走 `TEXT_MESSAGE_*`，都是 delta 流式；计费、标题、上下文用量都以 `CUSTOM` 下发（`musicbuddy.assistant_reply`、`musicbuddy.run_billing_summary`、`session_title_generated`、`context_usage_updated`）；标题由服务端自动生成，插件无需管；`contextWindowTokens = 1048576`，`usedInputTokens` 含系统提示与历史（本例 26065 token，说明服务端注入较大系统上下文）。
 
+### 3.7 客户端工具（AG-UI tools / TOOL_CALL）
+
+来源 `main-BBFF1FS7.js`（旧包对应 `fI` / `BU` / `mD` / `gN`），实测 `captures/66`。
+
+| 项 | 结论 |
+|---|---|
+| 工具形状 | `RunAgentInput.tools[] = {name, description, parameters}`，`parameters` 是 JSON Schema；**不是** OpenAI 的 `function` 包装。多带 `metadata` 等服务端返回 400「tools[0] 包含未声明字段：metadata」 |
+| 放哪 | 非 DAW 的客户端工具进 `tools`；26 个 DAW 工具名（`vD`）不进 `tools`，只进 `state.daw_context.client_tool_names` 并补 `client_protocol_version: 3` |
+| 场景键 | `state.agent_id`：主对话 `"music"`，DAW 页 `"daw"`。`forwardedProps = {clientRuntime, clientCapabilities:[已注册客户端工具名]}`，`clientRuntime` web 端为 `"web"` |
+| 谁会被调用 | 只有平台自己的工具目录：`ask_questionnaire` 实测触发 `TOOL_CALL_START`；产品自己注册的 `external_source.open` 与自定义 `get_server_time` 都不进模型工具表，模型回答「工具列表里没有」 |
+| 帧形态 | `TOOL_CALL_START{toolCallId, toolCallName}` → `ACTIVITY_SNAPSHOT{activityType:"musicbuddy.capability"}` → `TOOL_CALL_END` → `CUSTOM render.<tool>`（参数在 render 的 `props` 里），**没有 `TOOL_CALL_ARGS` / `TOOL_CALL_RESULT`**，run 立即结束 |
+| 结果回传 | `POST /api/agui/tool-call`，body `{threadId, runId, tool_name, tool_call_id, args, state, user_message}`；续跑体另带 `messages:[{id:"tool-result", role:"tool", toolCallId, content}]`、`tools:[]`、`forwardedProps` |
+| DAW 门槛 | `state.agent_id="daw"` 时 `state.daw_context` 必须带 `project_id`（正整数）与闭合 v1 `cursor_snapshot`，缺一个就 400；没有真实 DAW 工程无法构造 |
+| 对插件的含义 | 宿主自定义工具转成 `tools` 只会被静默丢弃，宿主等不到工具回调；不要把 TOOL_CALL 映射成 OpenAI `tool_calls` |
+
 ## 4. 模型目录
 ### 4.1 接口与对象
 
